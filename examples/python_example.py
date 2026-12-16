@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Run after building: PYTHONPATH=python python3 examples/python_example.py"""
 from obuina import Tree
 

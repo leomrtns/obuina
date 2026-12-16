@@ -2,7 +2,7 @@
 
 Missing continuous observations and omitted taxa require allow_missing=True.
 Discrete vectors encode p(observation | latent state), not classifier posteriors.
-SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-License-Identifier: MIT
 """
 from obuina import Tree
 

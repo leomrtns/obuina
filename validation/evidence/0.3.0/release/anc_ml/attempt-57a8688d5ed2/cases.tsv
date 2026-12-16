@@ -1,5 +1,0 @@
-case	dataset	tips	seed	simulations	source	design
-anc-ml-synthetic	Unequal-depth six-tip tree	6	NA	NA	Fixed Newick tree and exact measurements defined in anc_ml.R.	Complete univariate traits on a rooted bifurcating tree, with six tips at unequal depths.
-anc-ml-sunfish	Centrarchidae gape width	28	NA	NA	Revell & Collar (2009), Evolution 63(4):1090–1100. Data: phytools 2.4-4 (CRAN source at 3c420d75f5d2f72aec19d9028233f0475e44f93b), sunfish.tree and the gape.width column of sunfish.data.	All 28 matched taxa, using the packaged gape width values and branch lengths as supplied.
-anc-ml-balanced-32	Balanced 32-tip Brownian simulation	32	1985308	NA	Obuina oracle fixture. Topology from ape::stree, independent Gaussian changes along edges.	Balanced bifurcating topology with uniformly sampled edge lengths and unequal observation depths.
-anc-ml-irregular-64	Irregular 64-tip Brownian simulation	64	20260925	NA	Obuina oracle fixture. Topology from ape::rtree, independent Gaussian changes along edges.	Random bifurcating topology with log-uniform edge lengths and unequal observation depths.

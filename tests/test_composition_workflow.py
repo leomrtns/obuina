@@ -1,6 +1,6 @@
 """Run the synthetic composition workflow against the just-built library.
 
-SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-License-Identifier: MIT
 """
 import csv
 import math

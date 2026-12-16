@@ -10,7 +10,7 @@ Obuina implements ancestral state reconstruction and phylogenetic comparative me
 | Fit and compare continuous models | [Model comparison](tutorial-model-comparison.md) · [Root, covariance and model extensions](tutorial-extensions.md) |
 | Handle missing or uncertain observations | [Missing and uncertain data](missing-data-and-uncertainty.md) |
 | Work with a specialist method | [Fritz and Purvis's D](method-signal.md) · [ShiVa shifts](method-shiva.md) · [Composition analysis](tutorial-composition.md) |
-| Check published validation | [Validation report](../validation/REPORT.md) |
+| Check published validation | [Validation report](../validation/README.md) |
 ## Method catalogue
 The stable method name can be passed to `bt_method_lookup` in C or to `Tree.analyse` in Python. Run `obuina methods` or call `obuina.methods()` in Python to list the methods in an installed library. The returned method ID selects the request and its result payload. `bt_result_data` borrows the result until `bt_result_free`. See the [public header](../include/obuina.h) for complete parameter and ownership contracts.
 
@@ -40,3 +40,4 @@ The stable method name can be passed to `bt_method_lookup` in C or to `Tree.anal
 | `upgma` | UPGMA from Euclidean trait distances | Complete numeric features and taxon names; no tree required | Tree via `bt_result_take_tree` | `upgma` |
 
 The [model comparison tutorial](tutorial-model-comparison.md) uses comparable likelihoods on the same observations. D, contrasts and parsimony have their own outputs and objectives.
+<!-- SPDX-License-Identifier: MIT -->

@@ -3,7 +3,7 @@
 Set OBUINA_LIBRARY to the shared library's full path when installed outside
 the project. Tree owns its C pointer; use a context manager or call close(). All
 returned results are Python copies, so they survive destruction of the tree.
-SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-License-Identifier: MIT
 """
 from __future__ import annotations
 import ctypes as C

@@ -46,3 +46,4 @@ With `--prefix PATH`, the CLI writes files such as `PATH.nodes.tsv`. Create the 
 `estimate` and `variance` hold Gaussian reconstructions when applicable. For discrete likelihood, `state` gives each node's marginal mode and `p_i` gives its marginal probabilities. Individual modes need not form a coherent joint history. In parsimony, `state` comes from one coherent optimum and `optimal_states` lists the states possible across tied optima. The summary maps indices to labels with `state_i`.
 
 Node IDs are specific to the analysed in-memory tree. Rerooting or reparsing Newick can change them. Use the node table's parent IDs and incoming lengths to recover the correspondence. The root's incoming length is blank. With branchless parsimony, unavailable depth statistics are `nan` and ultrametricity is `NA`.
+<!-- SPDX-License-Identifier: MIT -->

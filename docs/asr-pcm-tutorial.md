@@ -46,3 +46,4 @@ build/obuina inspect --tree examples/tree.nwk --prefix local/tutorial/inspection
 ```
 
 The [tree](../examples/tree.nwk) has four tips with depths $2$, $3$, $2.3$ and $2.9$. The inspection summary reports that it is not ultrametric. The [trait table](../examples/traits.tsv) gives their numerical measurements, predictor, unordered class and ordered state. The [output guide](inputs.md#read-cli-outputs) explains the file and node conventions.
+<!-- SPDX-License-Identifier: MIT -->

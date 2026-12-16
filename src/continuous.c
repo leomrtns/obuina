@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "obuina.h"
 #include <continuous_traits.h>
 #include <prob_distribution.h>

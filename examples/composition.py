@@ -1,7 +1,7 @@
 """Analyse prepared compositions. Run PYTHONPATH=python python3 examples/composition.py --help.
 
 The default data are synthetic. No third-party Python packages are required.
-SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-License-Identifier: MIT
 """
 import argparse
 from collections import Counter, defaultdict

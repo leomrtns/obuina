@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Small reproducible scaling benchmark; run from the project after a Release build.
 
 PYTHONPATH=python python3 tests/benchmark.py --tips 1000 10000

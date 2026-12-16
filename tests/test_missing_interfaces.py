@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Missing observations, independent dimensions and uncertainty through CLI/Python."""
 import csv
 import io

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Exercise every advertised method through the Python binding to the common ABI."""
 import math
 import os

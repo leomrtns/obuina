@@ -30,3 +30,4 @@ Use `build/obuina methods` to list registered names. To inspect a single reconst
 Morley and colleagues found that OU sometimes outperformed BM in model selection even though traits were simulated from BM, especially when the underlying history was reticulate. Fit rankings can reflect the way the tree approximates trait dependence. A fitted optimum or variance peak does not by itself demonstrate selection or locate an ecological event. See [Morley et al., Table 4](https://arxiv.org/abs/2603.25986v1) and [Cooper et al. (2016)](https://doi.org/10.1111/bij.12701).
 
 A separate question is whether known clades or branches change the mean optimum or diffusion. Fit specified regimes when the changes are motivated independently. The [shift detection guide](method-shiva.md) illustrates the conditional mean and variance under separate shifts and describes the automatic search.
+<!-- SPDX-License-Identifier: MIT -->

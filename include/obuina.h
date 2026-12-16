@@ -1,10 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #ifndef OBUINA_H
 #define OBUINA_H
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <tree.h>
+#include <curupixa/tree.h>
 #include "obuina_version.h"
 #ifdef __cplusplus
 extern "C" {

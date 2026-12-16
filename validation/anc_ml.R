@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Compare the complete-data BM joint-density estimator used by Morley et al.
 # Internal node IDs differ across Newick parsers. Match nodes by descendant tips.
 anc_ml_clades <- function(parent, child, tip_label, nodes) {
@@ -19,19 +19,21 @@ anc_ml_case <- function(id, dataset, tree, trait, source, design, seed = NA_inte
       !setequal(tree$tip.label, names(trait)) || any(!is.finite(trait)))
     stop("anc.ML fixtures require exactly one finite observation per tip")
   n <- length(tree$tip.label)
-  directory <- bt_case(id, dataset, n, seed = seed, source = source, design = design)
-  tree_file <- file.path(directory, "tree.nwk")
-  trait_file <- file.path(directory, "trait.tsv")
+  case_file <- bt_case(id, dataset, n, seed = seed, source = source, design = design)
+  tree_file <- case_file("tree.nwk")
+  trait_file <- case_file("trait.tsv")
   class(tree) <- "phylo"
   ape::write.tree(tree, file = tree_file, digits = 17)
-  # Both implementations receive the same serialized topology and edge lengths.
+  # Both implementations receive the same serialised topology and edge lengths.
   tree <- ape::read.tree(tree_file)
   trait <- trait[tree$tip.label]
   writeLines(c("taxon\tvalue", paste(names(trait), sprintf("%.17g", trait), sep = "\t")), trait_file)
-  reference <- phytools::anc.ML(tree, trait, model = "BM")
+  # Retain phytools' confidence intervals alongside the point estimates we test.
+  reference <- phytools::anc.ML(tree, trait, model = "BM", CI = TRUE)
+  saveRDS(reference, case_file("reference.rds"))
   bt_metric(id, "anc.ML convergence code", reference$convergence, 0, 0)
 
-  prefix <- bt_cli(directory, "morley-bm", c("--tree", tree_file, "--data", trait_file))
+  prefix <- bt_cli(case_file, "morley-bm", c("--tree", tree_file, "--data", trait_file))
   summary <- bt_summary(prefix)
   native <- read.delim(paste0(prefix, ".nodes.tsv"), stringsAsFactors = FALSE)
   is_tip <- native$is_tip == 1
@@ -44,10 +46,17 @@ anc_ml_case <- function(id, dataset, tree, trait, source, design, seed = NA_inte
     setNames(native$label[is_tip], native$node_id[is_tip]), c_nodes)
   if (anyDuplicated(r_clades) || anyDuplicated(c_clades) || !setequal(r_clades, c_clades))
     stop("Cannot match the two sets of ancestral nodes by descendant tips")
+  matched <- match(r_clades, c_clades)
   root <- !r_nodes %in% tree$edge[, 2]
   reference_estimates <- unname(reference$ace)
-  native_estimates <- native$estimate[!is_tip][match(r_clades, c_clades)]
-  max_ancestral_error <- max(abs(native_estimates - reference_estimates))
+  native_estimates <- native$estimate[!is_tip][matched]
+  errors <- abs(native_estimates - reference_estimates)
+  max_ancestral_error <- max(errors)
+  bt_write(data.frame(
+    phytools_node = r_nodes, obuina_node = c_nodes[matched], root = root, descendant_tips = r_clades,
+    reference_estimate = reference_estimates, obuina_estimate = native_estimates,
+    reference_CI_lower = reference$CI95[, 1], reference_CI_upper = reference$CI95[, 2], absolute_error = errors
+  ), case_file("ancestral-estimates.tsv"))
 
   sigma2 <- as.numeric(summary[["sigma2"]])
   reference_rate <- as.numeric(reference$sig2)
@@ -57,6 +66,12 @@ anc_ml_case <- function(id, dataset, tree, trait, source, design, seed = NA_inte
   # fitted values. Obuina reports a separately profiled marginal tip likelihood.
   joint_log_likelihood <- sum(dnorm(native$estimate[non_root], native$estimate[parent],
     sqrt(sigma2 * native$branch_length[non_root]), log = TRUE))
+  bt_write(data.frame(
+    reference_joint_log_likelihood = reference$logLik, obuina_joint_log_likelihood = joint_log_likelihood,
+    obuina_marginal_tip_log_likelihood = as.numeric(summary[["log_likelihood"]]),
+    reference_joint_sigma2 = reference_rate, obuina_joint_sigma2 = sigma2,
+    obuina_marginal_tip_sigma2 = as.numeric(summary[["likelihood_sigma2"]])
+  ), case_file("objective-values.tsv"))
 
   bt_metric(id, "joint ML diffusion variance", sigma2, reference_rate, 1e-6)
   bt_metric(id, "root state", native_estimates[root], reference_estimates[root], 1e-6)
@@ -90,14 +105,12 @@ anc_ml_simulate <- function(n, seed, balanced) {
   list(tree = tree, trait = setNames(states[seq_len(n)], tree$tip.label))
 }
 
-validate_anc_ml <- function(profile) {
+validate_anc_ml <- function(profile = "full") {
   data <- new.env(parent = emptyenv())
   utils::data(list = c("sunfish.tree", "sunfish.data"), package = "phytools", envir = data)
   sunfish <- setNames(data$sunfish.data[["gape.width"]], rownames(data$sunfish.data))
   anc_ml_case("anc-ml-sunfish", "Centrarchidae gape width", data$sunfish.tree, sunfish,
-    paste("Revell & Collar (2009), Evolution 63(4):1090–1100.",
-      "Data: phytools 2.4-4 (CRAN source at 3c420d75f5d2f72aec19d9028233f0475e44f93b),",
-      "sunfish.tree and the gape.width column of sunfish.data."),
+    "Revell and Collar (2009), sunfish.tree and sunfish.data from phytools",
     "All 28 matched taxa, using the packaged gape width values and branch lengths as supplied.")
 
   synthetic_tree <- ape::read.tree(text = "(((A:1,B:3):1,C:2):2,((D:3,E:1):2,F:1):1);")
@@ -106,18 +119,18 @@ validate_anc_ml <- function(profile) {
     "Fixed Newick tree and exact measurements defined in anc_ml.R.",
     "Complete univariate traits on a rooted bifurcating tree, with six tips at unequal depths.")
 
-  if (profile == "release") {
+  if (profile == "full") {
     seed <- 1985308L
     synthetic <- anc_ml_simulate(32L, seed, balanced = TRUE)
     anc_ml_case("anc-ml-balanced-32", "Balanced 32-tip Brownian simulation", synthetic$tree, synthetic$trait,
-      "Obuina oracle fixture. Topology from ape::stree, independent Gaussian changes along edges.",
+      "Tree from ape::stree, independent Gaussian changes along edges.",
       "Balanced bifurcating topology with uniformly sampled edge lengths and unequal observation depths.",
       seed = seed)
 
     seed <- 20260925L
     synthetic <- anc_ml_simulate(64L, seed, balanced = FALSE)
     anc_ml_case("anc-ml-irregular-64", "Irregular 64-tip Brownian simulation", synthetic$tree, synthetic$trait,
-      "Obuina oracle fixture. Topology from ape::rtree, independent Gaussian changes along edges.",
+      "Tree from ape::rtree, independent Gaussian changes along edges.",
       "Random bifurcating topology with log-uniform edge lengths and unequal observation depths.",
       seed = seed)
   }

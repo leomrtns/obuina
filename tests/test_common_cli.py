@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Native models, comparisons, signal diagnostics and shared-input CLI batches."""
 import csv
 import io

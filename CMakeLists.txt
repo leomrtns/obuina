@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
 project(obuina VERSION 0.3.0 LANGUAGES C)
 include(GNUInstallDirs)
@@ -11,18 +12,35 @@ endif()
 option(BT_BUILD_TESTS "Build numerical regression tests" ${BT_TOP_LEVEL})
 option(BT_VALIDATE_EXTERNAL "Enable maintainer validation against pinned R packages" OFF)
 option(BT_SANITISE "Enable address and undefined behaviour sanitisers" OFF)
-set(BT_CURUPIXA_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../curupixa" CACHE PATH "Curupixa source directory")
-if(NOT EXISTS "${BT_CURUPIXA_SOURCE_DIR}/lib/continuous_traits.h" OR
-   NOT EXISTS "${BT_CURUPIXA_SOURCE_DIR}/lib/reconstruction.h")
-  message(FATAL_ERROR "Obuina requires curupixa's trait reconstruction/prepared likelihood APIs (a1adfc4 or newer)")
-endif()
-if(NOT EXISTS "${BT_CURUPIXA_SOURCE_DIR}/CMakeLists.txt")
-  message(FATAL_ERROR "Set BT_CURUPIXA_SOURCE_DIR to a curupixa source checkout")
-endif()
+# A plain clone is sufficient. Track the remote branch on each configure, even
+# in an existing build. A supplied checkout is never fetched into or modified.
 set(BUILD_SHARED_LIBS OFF)
 set(CURUPIXA_BUILD_TESTS OFF)
+set(CURUPIXA_BUILD_GENE_SPECIES OFF)
+set(CURUPIXA_BUILD_INFERENCE OFF)
 set(CURUPIXA_INSTALL OFF)
-add_subdirectory("${BT_CURUPIXA_SOURCE_DIR}" curupixa)
+set(BT_CURUPIXA_SOURCE_DIR "" CACHE PATH "Use an existing MIT Curupixa checkout instead of fetching main")
+if(BT_CURUPIXA_SOURCE_DIR)
+  set(curupixa_SOURCE_DIR "${BT_CURUPIXA_SOURCE_DIR}")
+  if(NOT EXISTS "${curupixa_SOURCE_DIR}/include/curupixa/continuous_traits.h")
+    message(FATAL_ERROR "Update the Curupixa checkout or configure with -DBT_CURUPIXA_SOURCE_DIR= to fetch main.")
+  endif()
+  add_subdirectory("${curupixa_SOURCE_DIR}" curupixa)
+else()
+  include(FetchContent)
+  FetchContent_Declare(curupixa
+    GIT_REPOSITORY https://github.com/leomrtns/curupixa.git
+    GIT_TAG origin/main
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(curupixa)
+endif()
+# Avoid accidentally redistributing a build from a pre-MIT checkout.
+file(STRINGS "${curupixa_SOURCE_DIR}/LICENSE" curupixa_licence LIMIT_COUNT 1)
+if(NOT TARGET curupixa::phylogenetics OR NOT EXISTS "${curupixa_SOURCE_DIR}/LICENSES"
+   OR NOT curupixa_licence MATCHES "MIT Licen[cs]e")
+  message(FATAL_ERROR "Obuina needs the current MIT Curupixa source, including its third-party notices.")
+endif()
+
 add_library(obuina SHARED
   src/version.c src/trees.c src/continuous.c src/discrete.c src/batch.c
   src/analysis.c src/gaussian.c src/signal.c src/shiva.c src/composition.c)
@@ -32,10 +50,11 @@ set_target_properties(obuina PROPERTIES C_EXTENSIONS OFF VERSION ${PROJECT_VERSI
 target_include_directories(obuina PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
-  $<BUILD_INTERFACE:${BT_CURUPIXA_SOURCE_DIR}/lib>
+  $<BUILD_INTERFACE:${curupixa_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${curupixa_SOURCE_DIR}/include/curupixa>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/curupixa>)
-target_link_libraries(obuina PRIVATE curupixa::curupixa m)
+target_link_libraries(obuina PRIVATE curupixa::phylogenetics m)
 add_executable(obuina_cli src/cli.c)
 set_target_properties(obuina_cli PROPERTIES OUTPUT_NAME obuina C_EXTENSIONS OFF)
 if(UNIX AND NOT APPLE AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
@@ -51,7 +70,8 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   endforeach()
   if(BT_SANITISE)
-    foreach(target curupixa obuina obuina_cli obuina_example obuina_common_example)
+    foreach(target curupixa_core curupixa_runtime curupixa_phylogenetics
+                   obuina obuina_cli obuina_example obuina_common_example)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
       target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endforeach()
@@ -90,32 +110,40 @@ if(BT_BUILD_TESTS)
 endif()
 if(BT_VALIDATE_EXTERNAL)
   enable_testing()
-  set(BT_EXTERNAL_PROFILE "quick" CACHE STRING "External validation profile (quick or release)")
-  set_property(CACHE BT_EXTERNAL_PROFILE PROPERTY STRINGS quick release)
-  if(NOT BT_EXTERNAL_PROFILE MATCHES "^(quick|release)$")
-    message(FATAL_ERROR "Set BT_EXTERNAL_PROFILE to quick or release.")
+  set(BT_EXTERNAL_PROFILE "full" CACHE STRING "External validation cases (full or subset)")
+  set_property(CACHE BT_EXTERNAL_PROFILE PROPERTY STRINGS full subset)
+  if(NOT BT_EXTERNAL_PROFILE MATCHES "^(full|subset)$")
+    message(FATAL_ERROR "Set BT_EXTERNAL_PROFILE to full or subset.")
   endif()
   find_program(BT_RSCRIPT NAMES Rscript DOC "Rscript for optional external validation")
   if(NOT BT_RSCRIPT)
-    message(FATAL_ERROR "External validation needs Rscript. See validation/REPORT.md.")
+    message(FATAL_ERROR "External validation needs Rscript. See validation/README.md.")
   endif()
-  add_test(NAME external_validation
-    COMMAND "${BT_RSCRIPT}" --vanilla "${CMAKE_CURRENT_SOURCE_DIR}/validation/run.R"
-      "${BT_EXTERNAL_PROFILE}" "$<TARGET_FILE:obuina_cli>"
-      "${CMAKE_CURRENT_BINARY_DIR}/external-validation.md"
-      "${CMAKE_CURRENT_SOURCE_DIR}" "${BT_CURUPIXA_SOURCE_DIR}")
-  set_tests_properties(external_validation PROPERTIES LABELS external TIMEOUT 1200
-    ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1")
+  # CTest writes only to the build. Archiving is an explicit full run that
+  # updates the reader's report and its raw evidence together on success.
+  set(validation_command "${CMAKE_COMMAND}" -E env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+    "${BT_RSCRIPT}" --vanilla "${CMAKE_CURRENT_SOURCE_DIR}/validation/run.R"
+    "$<TARGET_FILE:obuina_cli>" "${CMAKE_CURRENT_BINARY_DIR}/external-validation"
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${curupixa_SOURCE_DIR}"
+    "${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}" "${CMAKE_VERSION}" "$<CONFIG>")
+  add_test(NAME external_validation COMMAND ${validation_command} "${BT_EXTERNAL_PROFILE}")
+  set_tests_properties(external_validation PROPERTIES LABELS external TIMEOUT 1200)
+  add_custom_target(archive_validation
+    COMMAND ${validation_command} full --archive
+    DEPENDS obuina_cli VERBATIM)
 endif()
 install(TARGETS obuina obuina_cli EXPORT obuinaTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES include/obuina.h "${CMAKE_CURRENT_BINARY_DIR}/generated/obuina_version.h"
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES "${BT_CURUPIXA_SOURCE_DIR}/lib/tree.h" "${BT_CURUPIXA_SOURCE_DIR}/lib/status.h"
+install(FILES "${curupixa_SOURCE_DIR}/include/curupixa/tree.h" "${curupixa_SOURCE_DIR}/include/curupixa/status.h"
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/curupixa)
 install(FILES python/obuina.py DESTINATION ${CMAKE_INSTALL_DATADIR}/obuina/python)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/obuina)
+# The shared library embeds Curupixa. Ship its licence and retained notices.
+install(FILES "${curupixa_SOURCE_DIR}/LICENSE" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/curupixa)
+install(DIRECTORY "${curupixa_SOURCE_DIR}/LICENSES/" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/curupixa)
 install(EXPORT obuinaTargets NAMESPACE obuina:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/obuina)
 configure_package_config_file(cmake/obuinaConfig.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/obuinaConfig.cmake" INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/obuina)

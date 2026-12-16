@@ -172,3 +172,4 @@ The supplied example has unordered class score **2** and ordered-level score **3
 Parsimony supports missing lengths and even ignores finite negative lengths accepted by the general tree parser. Likelihood requires nonnegative lengths. Negative lengths have no evolutionary-exposure interpretation for the CTMC. Parsimony also accepts a one-state alphabet, with score zero for a constant observed trait. Both methods treat polytomies as **hard**: all children descend directly from that vertex, with no search over hidden binary resolutions.
 
 Minimum-change and likelihood reconstructions can agree in some regimes, but finite branch lengths and probabilities of multiple changes can produce different results. Comparing the likelihood's log score to a parsimony cost has no direct statistical meaning. Choosing between them should follow the evolutionary/transition assumptions and the uncertainty representation needed for the question.
+<!-- SPDX-License-Identifier: MIT -->

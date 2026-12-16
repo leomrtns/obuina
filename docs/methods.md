@@ -93,3 +93,4 @@ $$
 \mathrm{AICc}=\mathrm{AIC}+\frac{2k(k+1)}{n-k-1}.
 $$
 AICc requires $n>k+1$. A boundary or a weakly identified fit can make regular asymptotic interpretations unreliable. Lower AICc describes relative support among the supplied candidates. It does not test whether an evolutionary mechanism is true. The comparison tutorial applies these ideas to a dated tree and documents the conditions under which an observed difference is informative. See [Akaike (1974)](https://doi.org/10.1109/TAC.1974.1100705) and [Hurvich and Tsai (1989)](https://doi.org/10.1093/biomet/76.2.297).
+<!-- SPDX-License-Identifier: MIT -->

@@ -2,7 +2,7 @@
 
 Requires the full and subsampled count tables from the study data release.
 Run PYTHONPATH=python python3 examples/composition_prepare_dippel.py --help.
-SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-License-Identifier: MIT
 """
 import argparse
 from collections import Counter, defaultdict
@@ -60,6 +60,8 @@ def study_panel(data, tips):
   for taxon, row in sorted(chosen.items()):
     order = row["order"]
     cls = row["class"] or ("Testudines" if order == "Testudines" else modal_class.get(order, "?"))
+    # Match the study's class labels (Dippel and Harris, mutspec/pairs.py at 99be53b).
+    # Taxonomic mapping copyright (c) 2026 Kelley Harris, MIT licence.
     cls = {"Hyperoartia": "Cyclostomata", "Myxini": "Cyclostomata", "Cladistia": "?"}.get(cls, cls)
     yield taxon, row["biosample"], math.log10(float(row["theta"])), cls, order
 

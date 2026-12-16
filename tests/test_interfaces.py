@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """End-to-end CLI, Python ABI, metadata matching and output schema checks."""
 import copy
 import csv

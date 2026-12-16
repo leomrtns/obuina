@@ -3,22 +3,21 @@
 
 The C interface uses the same request lifecycle for all methods. The [common API example](../examples/common_api.c) runs a Gaussian comparison and Fritz and Purvis's D through one context. A context retains a snapshot of the tree and its Curupixa node IDs. A request supplies one method and its inputs. Set method-specific fields after calling `bt_request_init` with `sizeof(request)`. For Gaussian shape parameters or Pagel's λ, `NAN` requests estimation and a valid finite value fixes the parameter. The caller can free the original tree after creating the context if no further label-to-ID lookup is needed. Keep both the request arrays and the context alive through a call. The result owns its data and can be inspected independently of the request. The specialised `bt_*` functions remain available for existing callers.
 ## Build and link
-Build from Obuina's project directory with a C17 compiler, CMake 3.16 or newer and Curupixa source. Replace `../curupixa` with the checkout you use.
+From the Obuina checkout, run these commands with a C17 compiler, Git and CMake 3.16 or newer. CMake fetches the latest Curupixa `main` unless you [supply a checkout](../readme.md#build-and-test).
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
-  -DBT_CURUPIXA_SOURCE_DIR=../curupixa
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib
 cmake --build build -j 4
 cmake --install build --prefix "$PWD/stage"
 ```
-Curupixa is built into the Obuina shared library. The default installation needs neither R nor Python. Python 3 is used only for the optional standard-library binding, examples and Python tests. On Linux, the installation above provides `stage/lib/libobuina.so`, `stage/include/obuina.h`, the Curupixa tree declarations and a CMake package. Link an external CMake consumer with:
+Obuina links Curupixa’s phylogenetics, runtime and core libraries into the shared library. When redistributing it, keep both projects’ notices from `stage/share/licenses/`. The default installation needs neither R nor Python. Python 3 is used only for the optional standard-library binding, examples and Python tests. On Linux, the installation above provides `stage/lib/libobuina.so`, `stage/include/obuina.h`, the Curupixa tree declarations and a CMake package. The CMake package exports the target used below.
 ```cmake
 find_package(obuina CONFIG REQUIRED)
 add_executable(compare-traits compare-traits.c)
 target_link_libraries(compare-traits PRIVATE obuina::obuina)
 ```
-Configure the consumer with `-DCMAKE_PREFIX_PATH=/absolute/path/to/obuina/stage`. Alternatively, save the program below as `compare-traits.c` and link it directly on Linux. Run the commands from the Obuina project directory:
+Configure the consumer with `-DCMAKE_PREFIX_PATH=/absolute/path/to/obuina/stage`. Alternatively, save the program below as `compare-traits.c` and link it directly on Linux. Run the commands from the Obuina project directory.
 ```sh
-cc -std=c17 -Wall -Wextra -Wpedantic -I stage/include -I stage/include/curupixa \
+cc -std=c17 -Wall -Wextra -Wpedantic -I stage/include \
   compare-traits.c -L stage/lib -Wl,-rpath,"$PWD/stage/lib" -lobuina -o compare-traits
 ./compare-traits
 ```
@@ -107,3 +106,4 @@ Use a separate tree per concurrent worker, or synchronise its mutation and destr
 The [dispatcher](../src/analysis.c) connects common requests to numerical implementations. The [CLI](../src/cli.c) and Python binding adapt input and output for that interface. To introduce a distinct operation, append a stable method ID. Put shared data in the request and use typed fields for method options. Register the result and its destructor together.
 
 The [native common API tests](../tests/test_analysis.c) show how to exercise the dispatcher and ownership. Check analytic limiting cases when two models coincide. Use the [method catalogue](index.md#method-catalogue) to record the new inputs and the type of result. Include the new method in model comparison only for compatible likelihoods.
+<!-- SPDX-License-Identifier: MIT -->

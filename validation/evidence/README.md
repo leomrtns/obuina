@@ -1,0 +1,9 @@
+# Files behind the validation report
+Read the [validation report](../README.md) for the results, methods, run dates and exact software revisions. This directory contains the inputs and outputs of that one run. The archive target replaces the generated files together.
+## Finding a case
+Files for a case share a prefix. For the published examples, look for `anc-ml-sunfish.` (Centrarchidae gape width) or `d-british-birds-red-list.` (BritishBirds red-list status). The case table in the report gives every prefix and seed.
+
+Each case has a Newick tree, a trait table and the Obuina output tables. The `anc-ml-*` cases also contain the original phytools fit (`.rds`), ancestral estimates matched by descendant taxa and the joint and marginal likelihoods. The `d-*` cases contain the separate caper and Obuina simulations, summaries, Monte Carlo diagnostics and bounds on D. The run also records the individual checks in `metrics.tsv`, the commands in `commands.txt` and the R session in `session-info.txt`.
+## Sources and reuse
+Obuina's MIT licence covers its own code. The research inputs retain their original terms. The sunfish tree and gape widths come from [phytools](https://github.com/cran/phytools/tree/3c420d75f5d2f72aec19d9028233f0475e44f93b) (Revell and Collar, 2009). The British bird tree and red-list observations come from [caper](https://github.com/cran/caper/tree/34d437ccdafce09f759006290666d67c93e1a725) (Thomas, 2008). Both packages declare [GPL version 2](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html) or later. The trees and selected columns were exported to Newick and TSV for comparison. The bird tree was pruned to the species with observed red-list status. The four 16-tip examples follow [Fritz and Purvis (2010)](https://doi.org/10.1111/j.1523-1739.2010.01455.x) as recorded in [caper's test data](https://github.com/cran/caper/blob/34d437ccdafce09f759006290666d67c93e1a725/R/phylo.d.R#L1-L19).
+<!-- SPDX-License-Identifier: MIT -->

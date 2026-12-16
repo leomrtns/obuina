@@ -145,3 +145,4 @@ For a reproducible analysis, record the following genuinely separate choices:
 | Output interpretation | Conditional ancestral uncertainty, regression coefficients or parsimony possibilities; sources of uncertainty excluded |
 
 Preserve the input tree and metadata alongside output prefixes. The common node table gives the topology/length correspondence; state mappings in summaries make categorical results interpretable. Future model additions should expand the process declaration and diagnostics while retaining that correspondence.
+<!-- SPDX-License-Identifier: MIT -->

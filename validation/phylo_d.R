@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Independent caper oracle for Fritz and Purvis's binary phylogenetic D.
 
 d_tol <- function(x) 5e-11 * max(1, abs(x))
@@ -36,7 +36,11 @@ d_null_check <- function(id, name, native, reference, observed, lower) {
     1 / length(native) + 1 / length(reference)
   bt_metric(id, paste0(name, "_stable_tail"), mean(native_tail), mean(ref_tail), tail_limit)
 
-  list(reference_mean = reference_mean, mean_limit = mean_limit, cdf_gap = cdf_gap)
+  # Save enough detail to distinguish Monte Carlo variation from numerical ties.
+  data.frame(reference_name = name, native_mean = mean(native), reference_mean = reference_mean,
+    mean_se = mean_se, mean_limit = mean_limit, cdf_gap = cdf_gap, cdf_limit = cdf_limit,
+    stable_native_tail = mean(native_tail), stable_reference_tail = mean(ref_tail), tail_limit = tail_limit,
+    native_ties = sum(abs(native - observed) <= margin), reference_ties = sum(abs(reference - observed) <= margin))
 }
 
 d_case <- function(id, dataset, source, tree, traits, r_seed, seed, simulations, published_score = NULL) {
@@ -45,12 +49,12 @@ d_case <- function(id, dataset, source, tree, traits, r_seed, seed, simulations,
   tree <- data$phy
   traits <- data.frame(taxon = tree$tip.label, state = data$data[tree$tip.label, "binary"])
   stopifnot(setequal(unique(traits$state), c(0L, 1L)), !anyNA(traits$state))
-  directory <- bt_case(id, dataset, length(tree$tip.label), seed = seed, simulations = simulations,
-    source = source, design = sprintf("independent caper R seed %d; exact score and two simulated nulls", r_seed))
-  newick <- file.path(directory, "tree.nwk")
-  observations <- file.path(directory, "traits.tsv")
+  case_file <- bt_case(id, dataset, length(tree$tip.label), seed = seed, simulations = simulations,
+    source = source, design = sprintf("Independent caper seed %d", r_seed))
+  newick <- case_file("tree.nwk")
+  observations <- case_file("traits.tsv")
   ape::write.tree(tree, file = newick, digits = 17)
-  write.table(traits, observations, sep = "\t", row.names = FALSE, quote = FALSE)
+  bt_write(traits, observations)
 
   # Reopen the exact topology and states that the CLI will read, including
   # any numerical round-trip through Newick's decimal edge lengths.
@@ -61,7 +65,7 @@ d_case <- function(id, dataset, source, tree, traits, r_seed, seed, simulations,
   oracle <- caper::phylo.d(data, binvar = binary, permut = simulations)
   ref <- cbind(random = oracle$Permutations$random, brownian = oracle$Permutations$brownian)
   observed <- oracle$Parameters$Observed
-  prefix <- bt_cli(directory, "signal-d", c("--tree", newick, "--data", observations, "--trait", "state",
+  prefix <- bt_cli(case_file, "signal-d", c("--tree", newick, "--data", observations, "--trait", "state",
     "--seed", as.character(seed), "--simulations", as.character(simulations), "--keep-samples"))
   native <- read.delim(paste0(prefix, ".simulations.tsv"))
   fit <- bt_summary(prefix)
@@ -71,6 +75,7 @@ d_case <- function(id, dataset, source, tree, traits, r_seed, seed, simulations,
   stopifnot(all(is.finite(values)), is.finite(oracle$DEstimate), nrow(ref) == simulations,
     nrow(native) == simulations, all(is.finite(ref)), all(is.finite(native$random_score)),
     all(is.finite(native$brownian_score)))
+  bt_write(ref, case_file("caper.simulations.tsv"))
 
   bt_metric(id, "tips", values[["tips"]], length(tree$tip.label), 0)
   bt_metric(id, "ones", values[["ones"]], sum(traits$state), 0)
@@ -94,6 +99,13 @@ d_case <- function(id, dataset, source, tree, traits, r_seed, seed, simulations,
 
   random <- d_null_check(id, "random", native$random_score, ref[, "random"], observed, TRUE)
   brownian <- d_null_check(id, "brownian", native$brownian_score, ref[, "brownian"], observed, FALSE)
+  bt_write(rbind(random, brownian), case_file("monte-carlo.tsv"))
+  bt_write(data.frame(
+    package = "caper", version = as.character(utils::packageVersion("caper")),
+    seed = r_seed, simulations = simulations, d = oracle$DEstimate, observed = observed,
+    mean_random = random$reference_mean, mean_brownian = brownian$reference_mean,
+    random_p_score = oracle$Pval1, brownian_p_score = oracle$Pval0
+  ), case_file("caper.summary.tsv"))
   bt_metric(id, "caper_d_from_means", oracle$DEstimate,
     d_from_means(observed, random$reference_mean, brownian$reference_mean), d_tol(oracle$DEstimate))
 
@@ -104,22 +116,26 @@ d_case <- function(id, dataset, source, tree, traits, r_seed, seed, simulations,
   separation <- corners$random - corners$brownian
   separated <- all(separation > 0) || all(separation < 0)
   bt_metric(id, "reference_scale_separated", as.integer(separated), 1, 0)
+  bounds <- c(NA_real_, NA_real_)
   if (separated) {
     bounds <- range(d_from_means(observed, corners$random, corners$brownian))
     distance_outside <- max(bounds[1] - values[["d"]], values[["d"]] - bounds[2], 0)
     bt_metric(id, "d_cross_reference_envelope", distance_outside, 0,
       d_tol(max(abs(bounds))) + d_tol(observed) / min(abs(separation)))
+    bt_write(data.frame(native_d = values[["d"]], caper_d = oracle$DEstimate,
+      compatible_lower = bounds[1], compatible_upper = bounds[2]), case_file("d-envelope.tsv"))
   }
-  bt_results(id, c(native_d = values[["d"]], reference_d = as.numeric(oracle$DEstimate),
-    observed = as.numeric(observed), native_random_p = values[["random_p_score"]],
+  bt_results(id, c(ones = values[["ones"]], native_d = values[["d"]], reference_d = as.numeric(oracle$DEstimate),
+    observed = as.numeric(observed), lower = bounds[1], upper = bounds[2],
+    native_random_p = values[["random_p_score"]],
     reference_random_p = as.numeric(oracle$Pval1), native_brownian_p = values[["brownian_p_score"]],
     reference_brownian_p = as.numeric(oracle$Pval0), random_cdf_gap = random$cdf_gap,
     brownian_cdf_gap = brownian$cdf_gap))
 }
 
-validate_phylo_d <- function(profile) {
-  release <- identical(profile, "release")
-  simulations <- if (release) 10000L else 2000L
+validate_phylo_d <- function(profile = "full") {
+  full <- profile == "full"
+  simulations <- if (full) 10000L else 2000L
   env <- new.env(parent = emptyenv())
   utils::data("BritishBirds", package = "caper", envir = env)
   birds <- env$BritishBirds.data
@@ -127,8 +143,8 @@ validate_phylo_d <- function(profile) {
   # Red_list values only so unrelated variables do not affect the tip mask.
   traits <- data.frame(taxon = as.character(birds$binomial), binary = as.integer(as.character(birds$Red_list)))
   traits <- traits[complete.cases(traits), , drop = FALSE]
-  d_case("d-british-birds-red-list", "Thomas (2008) BritishBirds, Red_list",
-    "caper bundled BritishBirds; Thomas (2008), Proc. R. Soc. B 275:2077–2083",
+  d_case("d-british-birds-red-list", "BritishBirds red-list status",
+    "BritishBirds from caper, Thomas (2008)",
     env$BritishBirds.tree, traits, 493L, 7482L, simulations)
 
   # The patterns and expected observed scores also appear in caper's source.
@@ -140,16 +156,16 @@ validate_phylo_d <- function(profile) {
     random = c(1,0,1,1,0,0,1,0,0,0,1,1,1,0,0,1),
     dispersed = c(1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,0))
   published_scores <- c(1, 5, 6.5, 8)
-  cases <- if (release) seq_along(patterns) else c(1L, 4L)
+  cases <- if (full) seq_along(patterns) else c(1L, 4L)
   for (i in cases) {
     name <- names(patterns)[i]
-    d_case(paste0("d-fritz-purvis-", name), paste("Fritz and Purvis 16-tip example:", name),
-      "Fritz and Purvis (2010), doi:10.1111/j.1523-1739.2010.01455.x; patterns in caper R/phylo.d.R",
+    d_case(paste0("d-fritz-purvis-", name), paste("Fritz and Purvis,", name),
+      "Fritz and Purvis (2010), patterns in caper R/phylo.d.R",
       tree, data.frame(taxon = LETTERS[1:16], binary = patterns[[i]]), 390L + i, 7100L + i,
       simulations, published_score = published_scores[i])
   }
 
-  if (release) {
+  if (full) {
     # Exercise unequal depths and low prevalence separately from BritishBirds.
     set.seed(8015L, kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")
     taxa <- sprintf("T%03d", seq_len(96L))
@@ -158,7 +174,7 @@ validate_phylo_d <- function(profile) {
     positives <- names(sort(latent, decreasing = TRUE))[seq_len(9L)]
     data <- data.frame(taxon = taxa, binary = as.integer(taxa %in% positives))
     d_case("d-unequal-depth-skew", "Seeded 96-tip tree with nine positive states",
-      "Synthetic; ape::rtree with exponential branch lengths and ape::rTraitCont; generation seed 8015",
+      "ape::rtree with exponential branch lengths and ape::rTraitCont, generation seed 8015",
       stress, data, 483L, 7481L, simulations)
   }
 }
