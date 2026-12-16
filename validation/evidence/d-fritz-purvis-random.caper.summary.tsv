@@ -1,0 +1,2 @@
+package	version	seed	simulations	d	observed	mean_random	mean_brownian	random_p_score	brownian_p_score
+caper	1.0.4	393	10000	0.954509275699504	6.5	6.5743	4.941	0.344	0.1052

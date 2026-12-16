@@ -1,0 +1,10 @@
+obuina morley-bm --tree anc-ml-sunfish.tree.nwk --data anc-ml-sunfish.trait.tsv --prefix anc-ml-sunfish.obuina
+obuina morley-bm --tree anc-ml-synthetic.tree.nwk --data anc-ml-synthetic.trait.tsv --prefix anc-ml-synthetic.obuina
+obuina morley-bm --tree anc-ml-balanced-32.tree.nwk --data anc-ml-balanced-32.trait.tsv --prefix anc-ml-balanced-32.obuina
+obuina morley-bm --tree anc-ml-irregular-64.tree.nwk --data anc-ml-irregular-64.trait.tsv --prefix anc-ml-irregular-64.obuina
+obuina signal-d --tree d-british-birds-red-list.tree.nwk --data d-british-birds-red-list.traits.tsv --trait state --seed 7482 --simulations 10000 --keep-samples --prefix d-british-birds-red-list.obuina
+obuina signal-d --tree d-fritz-purvis-clumped.tree.nwk --data d-fritz-purvis-clumped.traits.tsv --trait state --seed 7101 --simulations 10000 --keep-samples --prefix d-fritz-purvis-clumped.obuina
+obuina signal-d --tree d-fritz-purvis-brownian.tree.nwk --data d-fritz-purvis-brownian.traits.tsv --trait state --seed 7102 --simulations 10000 --keep-samples --prefix d-fritz-purvis-brownian.obuina
+obuina signal-d --tree d-fritz-purvis-random.tree.nwk --data d-fritz-purvis-random.traits.tsv --trait state --seed 7103 --simulations 10000 --keep-samples --prefix d-fritz-purvis-random.obuina
+obuina signal-d --tree d-fritz-purvis-dispersed.tree.nwk --data d-fritz-purvis-dispersed.traits.tsv --trait state --seed 7104 --simulations 10000 --keep-samples --prefix d-fritz-purvis-dispersed.obuina
+obuina signal-d --tree d-unequal-depth-skew.tree.nwk --data d-unequal-depth-skew.traits.tsv --trait state --seed 7481 --simulations 10000 --keep-samples --prefix d-unequal-depth-skew.obuina

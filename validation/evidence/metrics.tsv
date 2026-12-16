@@ -1,0 +1,155 @@
+case	check	actual	reference	difference	tolerance	passed
+anc-ml-sunfish	anc.ML convergence code	0	0	0	0	TRUE
+anc-ml-sunfish	joint ML diffusion variance	0.0591036371281753	0.0591036371801034	5.19280798916277e-11	1e-06	TRUE
+anc-ml-sunfish	root state	0.0352028376004584	0.0352028376004584	4.85722573273506e-17	1e-06	TRUE
+anc-ml-sunfish	maximum absolute error across ancestral states	8.32667268468867e-17	0	8.32667268468867e-17	1e-06	TRUE
+anc-ml-sunfish	reconstructed joint log likelihood	102.806957219629	102.806957219629	1.4210854715202e-14	1e-06	TRUE
+anc-ml-sunfish	marginal variance implied by joint residual sum of squares	0.113985585890052	0.113985585990199	1.00147015680285e-10	2e-06	TRUE
+anc-ml-synthetic	anc.ML convergence code	0	0	0	0	TRUE
+anc-ml-synthetic	joint ML diffusion variance	0.333714285714286	0.333714295081303	9.3670173839655e-09	1e-06	TRUE
+anc-ml-synthetic	root state	1.04285714285714	1.04285714285714	2.22044604925031e-16	1e-06	TRUE
+anc-ml-synthetic	maximum absolute error across ancestral states	4.44089209850063e-16	0	4.44089209850063e-16	1e-06	TRUE
+anc-ml-synthetic	reconstructed joint log likelihood	-10.8403679711081	-10.8403679711081	1.77635683940025e-15	1e-06	TRUE
+anc-ml-synthetic	marginal variance implied by joint residual sum of squares	0.556190476190476	0.556190491802172	1.56116956029351e-08	2e-06	TRUE
+anc-ml-balanced-32	anc.ML convergence code	0	0	0	0	TRUE
+anc-ml-balanced-32	joint ML diffusion variance	0.328673130610938	0.328673132288372	1.67743408052701e-09	1e-06	TRUE
+anc-ml-balanced-32	root state	0.944323944536304	0.944323944536304	2.22044604925031e-16	1e-06	TRUE
+anc-ml-balanced-32	maximum absolute error across ancestral states	4.9960036108132e-16	0	4.9960036108132e-16	1e-06	TRUE
+anc-ml-balanced-32	reconstructed joint log likelihood	-45.3636651309013	-45.3636651309013	7.105427357601e-15	1e-06	TRUE
+anc-ml-balanced-32	marginal variance implied by joint residual sum of squares	0.636804190558692	0.63680419380872	3.25002846857103e-09	2e-06	TRUE
+anc-ml-irregular-64	anc.ML convergence code	0	0	0	0	TRUE
+anc-ml-irregular-64	joint ML diffusion variance	0.360631769382479	0.360631769396662	1.41827105615278e-11	1e-06	TRUE
+anc-ml-irregular-64	root state	1.19034822059895	1.19034822059895	0	1e-06	TRUE
+anc-ml-irregular-64	maximum absolute error across ancestral states	1.77635683940025e-15	0	1.77635683940025e-15	1e-06	TRUE
+anc-ml-irregular-64	reconstructed joint log likelihood	-96.7725239330092	-96.7725239330093	8.5265128291212e-14	1e-06	TRUE
+anc-ml-irregular-64	marginal variance implied by joint residual sum of squares	0.709993795971755	0.709993795999677	2.79222200916251e-11	2e-06	TRUE
+d-british-birds-red-list	tips	181	181	0	0	TRUE
+d-british-birds-red-list	ones	32	32	0	0	TRUE
+d-british-birds-red-list	replicate_count	10000	10000	0	0	TRUE
+d-british-birds-red-list	seed	7482	7482	0	0	TRUE
+d-british-birds-red-list	observed_score	39.6795625228686	39.6795625228686	0	1.98397812614343e-09	TRUE
+d-british-birds-red-list	random_reported_mean	47.8806721000094	47.8806721000094	0	2.39403360500047e-09	TRUE
+d-british-birds-red-list	brownian_reported_mean	29.2990767002386	29.2990767002386	0	1.46495383501193e-09	TRUE
+d-british-birds-red-list	random_p_score_strict	0.0014	0.0014	0	1e-14	TRUE
+d-british-birds-red-list	brownian_p_score_strict	0.018	0.018	0	1e-14	TRUE
+d-british-birds-red-list	caper_random_p_score_strict	0.001	0.001	0	1e-14	TRUE
+d-british-birds-red-list	caper_brownian_p_score_strict	0.0201	0.0201	0	1e-14	TRUE
+d-british-birds-red-list	d_from_reported_means	0.558643410283171	0.558643410283171	0	5e-11	TRUE
+d-british-birds-red-list	random_mean	47.8806721000094	47.894920909467	0.0142488094575839	0.206230807903442	TRUE
+d-british-birds-red-list	random_cdf_max_gap	0.012	0	0.012	0.0551394684760094	TRUE
+d-british-birds-red-list	random_stable_tail	0.0014	0.001	4e-04	0.0031979747063065	TRUE
+d-british-birds-red-list	brownian_mean	29.2990767002386	29.3611343735919	0.0620576733532907	0.49756242775125	TRUE
+d-british-birds-red-list	brownian_cdf_max_gap	0.0104000000000001	0	0.0104000000000001	0.0551394684760094	TRUE
+d-british-birds-red-list	brownian_stable_tail	0.018	0.0201	0.0021	0.011813791052997	TRUE
+d-british-birds-red-list	caper_d_from_means	0.556736106208183	0.556736106208183	0	5e-11	TRUE
+d-british-birds-red-list	reference_scale_separated	1	1	0	0	TRUE
+d-british-birds-red-list	d_cross_reference_envelope	0	0	0	1.61271950176162e-10	TRUE
+d-fritz-purvis-clumped	tips	16	16	0	0	TRUE
+d-fritz-purvis-clumped	ones	8	8	0	0	TRUE
+d-fritz-purvis-clumped	replicate_count	10000	10000	0	0	TRUE
+d-fritz-purvis-clumped	seed	7101	7101	0	0	TRUE
+d-fritz-purvis-clumped	observed_score	1	1	0	5e-11	TRUE
+d-fritz-purvis-clumped	caper_published_score	1	1	0	5e-11	TRUE
+d-fritz-purvis-clumped	random_reported_mean	6.590875	6.590875	0	3.2954375e-10	TRUE
+d-fritz-purvis-clumped	brownian_reported_mean	4.92725	4.92725	0	2.463625e-10	TRUE
+d-fritz-purvis-clumped	random_p_score_strict	0	0	0	1e-14	TRUE
+d-fritz-purvis-clumped	brownian_p_score_strict	0.947	0.947	0	1e-14	TRUE
+d-fritz-purvis-clumped	caper_random_p_score_strict	0	0	0	1e-14	TRUE
+d-fritz-purvis-clumped	caper_brownian_p_score_strict	0.9488	0.9488	0	1e-14	TRUE
+d-fritz-purvis-clumped	d_from_reported_means	-2.36065820121722	-2.36065820121722	0	1.18032910060861e-10	TRUE
+d-fritz-purvis-clumped	random_mean	6.590875	6.56725	0.023625	0.0794507571594091	TRUE
+d-fritz-purvis-clumped	random_cdf_max_gap	0.0149	0	0.0149	0.0551394684760094	TRUE
+d-fritz-purvis-clumped	random_stable_tail	0	0	0	0.000799955004312074	TRUE
+d-fritz-purvis-clumped	brownian_mean	4.92725	4.90815	0.0190999999999999	0.12012176587453	TRUE
+d-fritz-purvis-clumped	brownian_cdf_max_gap	0.0135	0	0.0135	0.0551394684760094	TRUE
+d-fritz-purvis-clumped	brownian_stable_tail	0.947	0.9488	0.00180000000000002	0.0190643868022118	TRUE
+d-fritz-purvis-clumped	caper_d_from_means	-2.35558435296245	-2.35558435296245	0	1.17779217648123e-10	TRUE
+d-fritz-purvis-clumped	reference_scale_separated	1	1	0	0	TRUE
+d-fritz-purvis-clumped	d_cross_reference_envelope	0	0	0	1.72256838094164e-10	TRUE
+d-fritz-purvis-brownian	tips	16	16	0	0	TRUE
+d-fritz-purvis-brownian	ones	8	8	0	0	TRUE
+d-fritz-purvis-brownian	replicate_count	10000	10000	0	0	TRUE
+d-fritz-purvis-brownian	seed	7102	7102	0	0	TRUE
+d-fritz-purvis-brownian	observed_score	5	5	0	2.5e-10	TRUE
+d-fritz-purvis-brownian	caper_published_score	5	5	0	2.5e-10	TRUE
+d-fritz-purvis-brownian	random_reported_mean	6.578975	6.578975	0	3.2894875e-10	TRUE
+d-fritz-purvis-brownian	brownian_reported_mean	4.935075	4.935075	0	2.4675375e-10	TRUE
+d-fritz-purvis-brownian	random_p_score_strict	0.0488	0.0488	0	1e-14	TRUE
+d-fritz-purvis-brownian	brownian_p_score_strict	0.4541	0.4541	0	1e-14	TRUE
+d-fritz-purvis-brownian	caper_random_p_score_strict	0.0528	0.0528	0	1e-14	TRUE
+d-fritz-purvis-brownian	caper_brownian_p_score_strict	0.4555	0.4555	0	1e-14	TRUE
+d-fritz-purvis-brownian	d_from_reported_means	0.0394944947989535	0.0394944947989535	0	5e-11	TRUE
+d-fritz-purvis-brownian	random_mean	6.578975	6.579675	0.000700000000000145	0.0789139799467797	TRUE
+d-fritz-purvis-brownian	random_cdf_max_gap	0.0158	0	0.0158	0.0551394684760094	TRUE
+d-fritz-purvis-brownian	random_stable_tail	0.0488	0.0528	0.004	0.0188405448563821	TRUE
+d-fritz-purvis-brownian	brownian_mean	4.935075	4.935125	4.99999999998835e-05	0.121331326179366	TRUE
+d-fritz-purvis-brownian	brownian_cdf_max_gap	0.00750000000000006	0	0.00750000000000006	0.0551394684760094	TRUE
+d-fritz-purvis-brownian	brownian_stable_tail	0.4541	0.4555	0.00140000000000001	0.0424527283561235	TRUE
+d-fritz-purvis-brownian	caper_d_from_means	0.039448481347481	0.039448481347481	0	5e-11	TRUE
+d-fritz-purvis-brownian	reference_scale_separated	1	1	0	0	TRUE
+d-fritz-purvis-brownian	d_cross_reference_envelope	0	0	0	2.23093669957868e-10	TRUE
+d-fritz-purvis-random	tips	16	16	0	0	TRUE
+d-fritz-purvis-random	ones	8	8	0	0	TRUE
+d-fritz-purvis-random	replicate_count	10000	10000	0	0	TRUE
+d-fritz-purvis-random	seed	7103	7103	0	0	TRUE
+d-fritz-purvis-random	observed_score	6.5	6.5	0	3.25e-10	TRUE
+d-fritz-purvis-random	caper_published_score	6.5	6.5	0	3.25e-10	TRUE
+d-fritz-purvis-random	random_reported_mean	6.5836	6.5836	0	3.2918e-10	TRUE
+d-fritz-purvis-random	brownian_reported_mean	4.926475	4.926475	0	2.4632375e-10	TRUE
+d-fritz-purvis-random	random_p_score_strict	0.3392	0.3392	0	1e-14	TRUE
+d-fritz-purvis-random	brownian_p_score_strict	0.1004	0.1004	0	1e-14	TRUE
+d-fritz-purvis-random	caper_random_p_score_strict	0.344	0.344	0	1e-14	TRUE
+d-fritz-purvis-random	caper_brownian_p_score_strict	0.1052	0.1052	0	1e-14	TRUE
+d-fritz-purvis-random	d_from_reported_means	0.949551180508411	0.949551180508411	0	5e-11	TRUE
+d-fritz-purvis-random	random_mean	6.5836	6.5743	0.00929999999999964	0.0788229810274213	TRUE
+d-fritz-purvis-random	random_cdf_max_gap	0.00559999999999994	0	0.00559999999999994	0.0551394684760094	TRUE
+d-fritz-purvis-random	random_stable_tail	0.3392	0.344	0.00479999999999997	0.0404415717012589	TRUE
+d-fritz-purvis-random	brownian_mean	4.926475	4.941	0.0145249999999999	0.119433584325611	TRUE
+d-fritz-purvis-random	brownian_cdf_max_gap	0.0086	0	0.0086	0.0551394684760094	TRUE
+d-fritz-purvis-random	brownian_stable_tail	0.1004	0.1052	0.0048	0.0259739927759804	TRUE
+d-fritz-purvis-random	caper_d_from_means	0.954509275699504	0.954509275699504	0	5e-11	TRUE
+d-fritz-purvis-random	reference_scale_separated	1	1	0	0	TRUE
+d-fritz-purvis-random	d_cross_reference_envelope	0	0	0	2.76631571699695e-10	TRUE
+d-fritz-purvis-dispersed	tips	16	16	0	0	TRUE
+d-fritz-purvis-dispersed	ones	8	8	0	0	TRUE
+d-fritz-purvis-dispersed	replicate_count	10000	10000	0	0	TRUE
+d-fritz-purvis-dispersed	seed	7104	7104	0	0	TRUE
+d-fritz-purvis-dispersed	observed_score	8	8	0	4e-10	TRUE
+d-fritz-purvis-dispersed	caper_published_score	8	8	0	4e-10	TRUE
+d-fritz-purvis-dispersed	random_reported_mean	6.58105	6.58105	0	3.290525e-10	TRUE
+d-fritz-purvis-dispersed	brownian_reported_mean	4.938225	4.938225	0	2.4691125e-10	TRUE
+d-fritz-purvis-dispersed	random_p_score_strict	0.9816	0.9816	0	1e-14	TRUE
+d-fritz-purvis-dispersed	brownian_p_score_strict	0	0	0	1e-14	TRUE
+d-fritz-purvis-dispersed	caper_random_p_score_strict	0.9779	0.9779	0	1e-14	TRUE
+d-fritz-purvis-dispersed	caper_brownian_p_score_strict	0	0	0	1e-14	TRUE
+d-fritz-purvis-dispersed	d_from_reported_means	1.8637255946312	1.8637255946312	0	9.318627973156e-11	TRUE
+d-fritz-purvis-dispersed	random_mean	6.58105	6.57135	0.00970000000000049	0.0798429509233193	TRUE
+d-fritz-purvis-dispersed	random_cdf_max_gap	0.00869999999999999	0	0.00869999999999999	0.0551394684760094	TRUE
+d-fritz-purvis-dispersed	random_stable_tail	0.9816	0.9779	0.00370000000000004	0.0121657398760818	TRUE
+d-fritz-purvis-dispersed	brownian_mean	4.938225	4.923275	0.0149499999999998	0.121722887541977	TRUE
+d-fritz-purvis-dispersed	brownian_cdf_max_gap	0.0154	0	0.0154	0.0551394684760094	TRUE
+d-fritz-purvis-dispersed	brownian_stable_tail	0	0	0	0.000799955004312074	TRUE
+d-fritz-purvis-dispersed	caper_d_from_means	1.86685982130668	1.86685982130668	0	9.33429910653338e-11	TRUE
+d-fritz-purvis-dispersed	reference_scale_separated	1	1	0	0	TRUE
+d-fritz-purvis-dispersed	d_cross_reference_envelope	0	0	0	3.78670332818186e-10	TRUE
+d-unequal-depth-skew	tips	96	96	0	0	TRUE
+d-unequal-depth-skew	ones	9	9	0	0	TRUE
+d-unequal-depth-skew	replicate_count	10000	10000	0	0	TRUE
+d-unequal-depth-skew	seed	7481	7481	0	0	TRUE
+d-unequal-depth-skew	observed_score	8.41910480644024	8.41910480644024	0	4.20955240322012e-10	TRUE
+d-unequal-depth-skew	random_reported_mean	15.9493847566413	15.9493847566413	0	7.97469237832065e-10	TRUE
+d-unequal-depth-skew	brownian_reported_mean	8.64245026704331	8.64245026704331	0	4.32122513352165e-10	TRUE
+d-unequal-depth-skew	random_p_score_strict	0	0	0	1e-14	TRUE
+d-unequal-depth-skew	brownian_p_score_strict	0.534	0.534	0	1e-14	TRUE
+d-unequal-depth-skew	caper_random_p_score_strict	0	0	0	1e-14	TRUE
+d-unequal-depth-skew	caper_brownian_p_score_strict	0.524	0.524	0	1e-14	TRUE
+d-unequal-depth-skew	d_from_reported_means	-0.0305662327917423	-0.0305662327917423	0	5e-11	TRUE
+d-unequal-depth-skew	random_mean	15.9493847566413	15.9350726899892	0.0143120666521472	0.162700550996978	TRUE
+d-unequal-depth-skew	random_cdf_max_gap	0.0063	0	0.0063	0.0551394684760094	TRUE
+d-unequal-depth-skew	random_stable_tail	0	0	0	0.000799955004312074	TRUE
+d-unequal-depth-skew	brownian_mean	8.64245026704331	8.59652612477009	0.0459241422732202	0.21084032624158	TRUE
+d-unequal-depth-skew	brownian_cdf_max_gap	0.015	0	0.015	0.0551394684760094	TRUE
+d-unequal-depth-skew	brownian_stable_tail	0.534	0.524	0.01	0.0425549998330583	TRUE
+d-unequal-depth-skew	caper_d_from_means	-0.0241766290849375	-0.0241766290849375	0	5e-11	TRUE
+d-unequal-depth-skew	reference_scale_separated	1	1	0	0	TRUE
+d-unequal-depth-skew	d_cross_reference_envelope	0	0	0	1.10438606826762e-10	TRUE
