@@ -1,0 +1,15 @@
+/tmp/obuina-external-check/obuina
+signal-d
+--tree
+/tmp/obuina-external-check/external-validation/quick/phylo_d/attempt-588728b5935c/d-british-birds-red-list/tree.nwk
+--data
+/tmp/obuina-external-check/external-validation/quick/phylo_d/attempt-588728b5935c/d-british-birds-red-list/traits.tsv
+--trait
+state
+--seed
+7482
+--simulations
+2000
+--keep-samples
+--prefix
+/tmp/obuina-external-check/external-validation/quick/phylo_d/attempt-588728b5935c/d-british-birds-red-list/obuina

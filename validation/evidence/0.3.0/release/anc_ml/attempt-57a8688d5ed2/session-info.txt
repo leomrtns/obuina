@@ -1,0 +1,34 @@
+R version 4.5.0 (2025-04-11)
+Platform: x86_64-pc-linux-gnu
+Running under: Debian GNU/Linux 13 (trixie)
+
+Matrix products: default
+BLAS:   /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.1 
+LAPACK: /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.1;  LAPACK version 3.12.0
+
+locale:
+ [1] LC_CTYPE=C.UTF-8       LC_NUMERIC=C           LC_TIME=C.UTF-8       
+ [4] LC_COLLATE=C.UTF-8     LC_MONETARY=C.UTF-8    LC_MESSAGES=C.UTF-8   
+ [7] LC_PAPER=C.UTF-8       LC_NAME=C              LC_ADDRESS=C          
+[10] LC_TELEPHONE=C         LC_MEASUREMENT=C.UTF-8 LC_IDENTIFICATION=C   
+
+time zone: Etc/UTC
+tzcode source: system (glibc)
+
+attached base packages:
+[1] stats     graphics  grDevices utils     datasets  methods   base     
+
+loaded via a namespace (and not attached):
+ [1] doParallel_1.0.17       cli_3.6.4               nlme_3.1-168           
+ [4] caper_1.0.4             rlang_1.1.5             generics_0.1.3         
+ [7] clusterGeneration_1.3.8 scatterplot3d_0.3-44    quadprog_1.5-8         
+[10] grid_4.5.0              expm_1.0-0              MASS_7.3-65            
+[13] lifecycle_1.0.4         ape_5.8-1               foreach_1.5.2          
+[16] mvtnorm_1.3-3           numDeriv_2016.8-1.1     compiler_4.5.0         
+[19] igraph_2.1.4            codetools_0.2-20        coda_0.19-4.1          
+[22] pkgconfig_2.0.3         Rcpp_1.0.14             DEoptim_2.2-8          
+[25] fastmatch_1.1-6         optimParallel_1.0-2     maps_3.4.2.1           
+[28] phangorn_2.12.1         lattice_0.22-7          digest_0.6.37          
+[31] mnormt_2.1.1            parallel_4.5.0          magrittr_2.0.3         
+[34] Matrix_1.7-3            tools_4.5.0             iterators_1.0.14       
+[37] combinat_0.0-8          phytools_2.4-4         
