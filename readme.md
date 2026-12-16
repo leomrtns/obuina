@@ -13,9 +13,15 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 (cd build && ctest --output-on-failure)
 ```
-Each time you run `cmake -S . -B build`, CMake fetches Curupixa's current `main` into the build directory. Run that command again to pick up upstream fixes, then rebuild and retest. An ordinary incremental build uses the configured sources.
+The configure command above uses `FetchContent` to track Curupixa's `main` branch. Reconfigure to pick up upstream fixes, then rebuild and retest. Use separate build directories to switch between the three modes.
 
-To work offline, test local Curupixa edits or reproduce a particular revision, configure with `-DBT_CURUPIXA_SOURCE_DIR=/path/to/curupixa`. CMake leaves that checkout untouched. Clear a previous override with `-DBT_CURUPIXA_SOURCE_DIR=` to resume automatic updates.
+| Curupixa source | Configure command |
+| --- | --- |
+| Fetch from GitHub | `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` |
+| Shared local checkout | `cmake -S . -B build-local -DFETCHCONTENT_SOURCE_DIR_CURUPIXA=/path/to/curupixa` |
+| Installed CMake package | `cmake -S . -B build-system -DCURUPIXA_USE_SYSTEM=ON -DCMAKE_PREFIX_PATH=/path/to/prefix` |
+
+The local mode builds in Obuina's build directory and leaves the Curupixa checkout untouched. For the installed mode, you can omit `CMAKE_PREFIX_PATH` when CMake already finds Curupixa in a standard location. When included with `add_subdirectory()`, Obuina reuses any Curupixa targets already provided by the parent project. Existing commands using `BT_CURUPIXA_SOURCE_DIR` should use `FETCHCONTENT_SOURCE_DIR_CURUPIXA`.
 
 On Linux, the build produces `build/libobuina.so` and `build/obuina`. The library and CLI need neither Python nor R. Python 3 enables the binding and its tests.
 ## Quick start
@@ -34,5 +40,5 @@ The [validation report](validation/README.md) gives the results for Centrarchida
 ## References and licence
 The [methods reference](docs/methods.md) gives the model equations and citations.
 
-Obuina is distributed under the [MIT licence](LICENSE). The installation includes [Curupixa's licence and third-party notices](https://github.com/leomrtns/curupixa/blob/main/docs/mit-transition.md). [Published research inputs](validation/evidence/README.md) retain their original terms.
+Obuina is distributed under the [MIT licence](LICENSE). Bundled installations include Curupixa's licence and third-party notices. Retain them when shipping any build that incorporates Curupixa. [Curupixa licence and notices](https://github.com/leomrtns/curupixa/blob/main/docs/mit-transition.md) · [Published research inputs](validation/evidence/README.md)
 <!-- SPDX-License-Identifier: MIT -->

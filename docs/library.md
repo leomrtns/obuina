@@ -3,19 +3,21 @@
 
 The C interface uses the same request lifecycle for all methods. The [common API example](../examples/common_api.c) runs a Gaussian comparison and Fritz and Purvis's D through one context. A context retains a snapshot of the tree and its Curupixa node IDs. A request supplies one method and its inputs. Set method-specific fields after calling `bt_request_init` with `sizeof(request)`. For Gaussian shape parameters or Pagel's λ, `NAN` requests estimation and a valid finite value fixes the parameter. The caller can free the original tree after creating the context if no further label-to-ID lookup is needed. Keep both the request arrays and the context alive through a call. The result owns its data and can be inspected independently of the request. The specialised `bt_*` functions remain available for existing callers.
 ## Build and link
-From the Obuina checkout, run these commands with a C17 compiler, Git and CMake 3.16 or newer. CMake fetches the latest Curupixa `main` unless you [supply a checkout](../readme.md#build-and-test).
+From the Obuina checkout, run these commands with a C17 compiler, Git and CMake 3.16 or newer. The default build tracks Curupixa's `main` branch. The same configure command also accepts a local source directory or an installed package. [Build modes](../readme.md#build-and-test)
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib
 cmake --build build -j 4
 cmake --install build --prefix "$PWD/stage"
 ```
-Obuina links Curupixa’s phylogenetics, runtime and core libraries into the shared library. When redistributing it, keep both projects’ notices from `stage/share/licenses/`. The default installation needs neither R nor Python. Python 3 is used only for the optional standard-library binding, examples and Python tests. On Linux, the installation above provides `stage/lib/libobuina.so`, `stage/include/obuina.h`, the Curupixa tree declarations and a CMake package. The CMake package exports the target used below.
+Obuina builds a shared library. When it fetches Curupixa or builds a local checkout, it links Curupixa statically and installs its public tree declarations and notices under the same prefix. An installed or parent-provided Curupixa keeps its own static or shared linkage, headers and notices. If you install Obuina in that mode, consumers need a discoverable Curupixa CMake package or both Curupixa targets in their parent project.
+
+The default installation needs neither R nor Python. Python 3 is used for the optional standard-library binding, examples and Python tests. On Linux, the installation above provides `stage/lib/libobuina.so`, `stage/include/obuina.h` and the CMake target below.
 ```cmake
 find_package(obuina CONFIG REQUIRED)
 add_executable(compare-traits compare-traits.c)
 target_link_libraries(compare-traits PRIVATE obuina::obuina)
 ```
-Configure the consumer with `-DCMAKE_PREFIX_PATH=/absolute/path/to/obuina/stage`. Alternatively, save the program below as `compare-traits.c` and link it directly on Linux. Run the commands from the Obuina project directory.
+Configure the consumer with `-DCMAKE_PREFIX_PATH=/absolute/path/to/obuina/stage`. For an external Curupixa installed in a separate prefix, include both prefixes in `CMAKE_PREFIX_PATH`. With the bundled installation you can also save the program below as `compare-traits.c` and link it directly on Linux. Run the commands from the Obuina project directory.
 ```sh
 cc -std=c17 -Wall -Wextra -Wpedantic -I stage/include \
   compare-traits.c -L stage/lib -Wl,-rpath,"$PWD/stage/lib" -lobuina -o compare-traits

@@ -259,7 +259,7 @@ We retain species with an observed `Red_list` value in the BritishBirds data dis
 ## Reproduce the run
 R is optional. Only the external comparisons require it. Use a separate R library with the versions recorded above. Set `R_LIBS_USER` if needed and pass `-DBT_RSCRIPT=/path/to/Rscript` to CMake if the interpreter is outside your search path.
 
-For a new comparison, run the following from the Obuina checkout. For an exact source match, check out both commits listed in the report and add `-DBT_CURUPIXA_SOURCE_DIR=/path/to/curupixa` to the configure command. Otherwise CMake fetches the latest Curupixa from `main`.
+For a new comparison, run the following from the Obuina checkout. For an exact source match, check out both commits listed in the report and add `-DFETCHCONTENT_SOURCE_DIR_CURUPIXA=/path/to/curupixa` to the configure command. Otherwise CMake fetches the latest Curupixa from `main`. An installed Curupixa package can run the comparisons, but it does not provide a Git commit for the archive.
 ```sh
 cmake -S . -B build-validation -DCMAKE_BUILD_TYPE=Release -DBT_VALIDATE_EXTERNAL=ON
 cmake --build build-validation -j 4

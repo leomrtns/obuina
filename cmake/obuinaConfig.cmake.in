@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: MIT
 @PACKAGE_INIT@
+if(NOT @obuina_bundle_curupixa@ AND NOT (TARGET curupixa::phylogenetics AND TARGET curupixa::runtime))
+  include(CMakeFindDependencyMacro)
+  find_dependency(curupixa CONFIG COMPONENTS phylogenetics runtime)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/obuinaTargets.cmake")
 check_required_components(obuina)

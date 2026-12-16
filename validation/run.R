@@ -86,7 +86,10 @@ md_table <- function(header, rows) {
 }
 
 timestamp <- function() format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-revisions <- function() c(Obuina = revision(args[3]), Curupixa = revision(args[4]))
+revisions <- function() {
+  upstream <- if (args[4] == "installed") "unavailable (installed package)" else revision(args[4])
+  c(Obuina = revision(args[3]), Curupixa = upstream)
+}
 started <- timestamp()
 commits <- revisions()
 if (archive && !all(grepl("^[0-9a-f]{40}$", commits)))
