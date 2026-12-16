@@ -68,7 +68,7 @@ except ValueError:
 with Tree.upgma({"A": [0, 0], "B": [2, 0], "C": [10, 0]}) as inferred:
   assert len([n for n in inferred.nodes if n["is_tip"]]) == 3
 
-with tempfile.TemporaryDirectory(prefix="interfaces-", dir=source / "build") as directory:
+with tempfile.TemporaryDirectory(prefix="interfaces-", dir=executable.parent) as directory:
   work = Path(directory)
   for command, column in (("brownian", "value"), ("discrete", "class"), ("parsimony", "class"),
                            ("pic", "value"), ("pgls", "value")):

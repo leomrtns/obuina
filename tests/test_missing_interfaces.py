@@ -83,7 +83,7 @@ with Tree(tree_file.read_text()) as tree:
   for vector in ([0, 0], [-1, 2], [math.nan, 1], [math.inf, 1], [1, 2, 3]):
     fails(lambda: tree.discrete_likelihoods({"A": vector}, [0, 1], allow_missing=True))
 
-with tempfile.TemporaryDirectory(prefix="missing-", dir=source / "build") as directory:
+with tempfile.TemporaryDirectory(prefix="missing-", dir=executable.parent) as directory:
   work = Path(directory)
   data = work / "partial.tsv"
   data.write_text("taxon\tvalue\tsecond\tpredictor\tclass\nA\t1.2\t10\t0.5\tlow\n"
