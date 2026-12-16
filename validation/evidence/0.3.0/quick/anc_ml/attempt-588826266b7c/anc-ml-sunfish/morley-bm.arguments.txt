@@ -1,8 +1,0 @@
-/tmp/obuina-external-check/obuina
-morley-bm
---tree
-/tmp/obuina-external-check/external-validation/quick/anc_ml/attempt-588826266b7c/anc-ml-sunfish/tree.nwk
---data
-/tmp/obuina-external-check/external-validation/quick/anc_ml/attempt-588826266b7c/anc-ml-sunfish/trait.tsv
---prefix
-/tmp/obuina-external-check/external-validation/quick/anc_ml/attempt-588826266b7c/anc-ml-sunfish/obuina

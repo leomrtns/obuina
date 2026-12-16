@@ -15,13 +15,13 @@ Rank candidates by AICc when the sample size permits the correction. The log lik
 ## Run the same comparison from the command line
 Run from the project root after building Obuina. These values are illustrative and correspond to the C example.
 ```sh
-mkdir -p results/tutorial
-printf '%s\n' '(((A:1,B:2):1,(C:2,D:3):1):1,((E:1,F:2):2,(G:3,H:2):1):1);' > results/tutorial/models.nwk
-printf 'taxon\tvalue\nA\t6.7\nB\t5.7\nC\t3.3\nD\t4.1\nE\t3.2\nF\t1.7\nG\t2.8\nH\t3.6\n' > results/tutorial/models.tsv
+mkdir -p local/tutorial
+printf '%s\n' '(((A:1,B:2):1,(C:2,D:3):1):1,((E:1,F:2):2,(G:3,H:2):1):1);' > local/tutorial/models.nwk
+printf 'taxon\tvalue\nA\t6.7\nB\t5.7\nC\t3.3\nD\t4.1\nE\t3.2\nF\t1.7\nG\t2.8\nH\t3.6\n' > local/tutorial/models.tsv
 build/obuina compare --models brownian,ou,early-burst,ehd \
-  --tree results/tutorial/models.nwk --data results/tutorial/models.tsv --trait value \
-  --prefix results/tutorial/models
-cat results/tutorial/models.comparison.tsv
+  --tree local/tutorial/models.nwk --data local/tutorial/models.tsv --trait value \
+  --prefix local/tutorial/models
+cat local/tutorial/models.comparison.tsv
 ```
 For these invented observations, OU has the smallest AIC (29.33). Brownian motion has the smallest AICc (34.29). EHD has the highest fitted likelihood but estimates five parameters from eight tips, giving it an AICc of 61.20. Different rankings are expected here because the correction penalises the more flexible fits more strongly for this sample size.
 

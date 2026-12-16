@@ -2,7 +2,7 @@
 tags: [phylogenetics, PCM, composition, PGLS, PIC, tutorial]
 ---
 # Comparative analysis of compositions
-[Tutorial contents](asr-pcm-tutorial.md) · [Methods and assumptions](methods.md)
+[Method catalogue and tutorials](index.md) · [Methods and assumptions](methods.md)
 
 When each observation is a vector of relative abundances, changes in one part can change the reported share of every other part. A regression on a single share answers a question about that share. A distance between log-ratio vectors answers a question about how the whole composition differs. Dippel and Harris use both questions when comparing vertebrate mutation spectra. Their main regressions fit the original shares with Pagel's $\lambda$ covariance, and their distance and contrast analyses use centred log ratios. [Dippel and Harris (2026), pp. 21–22 and 27](https://doi.org/10.64898/2026.12.12.773582)
 ## Choose the analysis scale
@@ -16,8 +16,8 @@ Zero and missing parts need an explicit decision. A structural zero and a count 
 ## Try the synthetic panel
 From the repository root with Obuina built, run:
 ```sh
-mkdir -p results
-PYTHONPATH=python python3 examples/composition.py --prefix results/composition --distances
+mkdir -p local
+PYTHONPATH=python python3 examples/composition.py --prefix local/composition --distances
 ```
 The program generates a seeded tree and four count columns for 32 fictional taxa. The output gives 31 contrast rows, 496 distances, four share regressions on the entire panel, and the same four regressions in each of four groups. With no prefix, the tables go to standard output.
 
@@ -47,11 +47,11 @@ The example adapter accepts the layout described by the authors: `genomes.tsv`, 
 
 Once the author's data directory is populated, substitute its path in both commands:
 ```sh
-mkdir -p results
-PYTHONPATH=python python3 examples/composition_prepare_dippel.py /path/to/study/data --prefix results/dippel
+mkdir -p local
+PYTHONPATH=python python3 examples/composition_prepare_dippel.py /path/to/study/data --prefix local/dippel
 PYTHONPATH=python python3 examples/composition.py \
-  --tree /path/to/study/data/tree/dated.nwk --data results/dippel.sub.tsv \
-  --contrast-data results/dippel.full.tsv --fold-range -3.096910013 -2.096910013 --prefix results/dippel
+  --tree /path/to/study/data/tree/dated.nwk --data local/dippel.sub.tsv \
+  --contrast-data local/dippel.full.tsv --fold-range -3.096910013 -2.096910013 --prefix local/dippel
 ```
 This targets the ordinary 52-class share fits and the full-count, noise-corrected contrast regression. The two covariate values in `--fold-range` correspond to $\theta=8\times10^{-4}$ and $8\times10^{-3}$ in Figure 2D. To get the subsampled pairwise distances, use the subsampled table with `--analysis contrasts --distances --no-rate-fit`. The distance table gives Euclidean distances. Divergence-time bins and the Mantel test remain separate analyses. The paper's extended 60-part spectra, slippage curve, life-history transfer checks and further sensitivity analyses use other inputs or models.
 

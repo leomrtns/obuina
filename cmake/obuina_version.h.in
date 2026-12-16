@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef OBUINA_VERSION_H
+#define OBUINA_VERSION_H
+
+#define BT_VERSION "@PROJECT_VERSION@"
+
+#endif

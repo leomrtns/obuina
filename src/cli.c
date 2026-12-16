@@ -288,36 +288,37 @@ static int write_nodes(const crpx_tree *tree, const options *opt, const double *
   return output_close(stream, stdout) && ok;
 }
 
-static bool gaussian_method(bt_method method)
-{ return method >= BT_METHOD_MORLEY_BM && method <= BT_METHOD_REGIME_OU; }
+enum {
+  CLI_BASIC = 1u << 0, CLI_COMPARE = 1u << 1, CLI_GAUSSIAN = 1u << 2,
+  CLI_PREDICTORS = 1u << 3, CLI_REQUIRE_PREDICTORS = 1u << 4, CLI_LAMBDA = 1u << 5,
+  CLI_ALPHA = 1u << 6, CLI_DECAY = 1u << 7, CLI_OPTIMUM = 1u << 8,
+  CLI_STATIONARY_ROOT = 1u << 9, CLI_REGIMES = 1u << 10
+};
 
-static bool regression_method(bt_method method)
-{ return method == BT_METHOD_PGLS || method == BT_METHOD_PGLS_LAMBDA; }
-
-static bool cli_method(bt_method method)
+/* Share command and option support between discovery, argument validation
+ * and request construction. An unset entry is available only through the library. */
+static unsigned method_options(bt_method method)
 {
-  return method == BT_METHOD_INSPECT || method == BT_METHOD_MIDPOINT || method == BT_METHOD_EXTEND_TIPS ||
-    method == BT_METHOD_UPGMA || method == BT_METHOD_BROWNIAN || gaussian_method(method) ||
-    regression_method(method) || method == BT_METHOD_PIC || method == BT_METHOD_DISCRETE ||
-    method == BT_METHOD_PARSIMONY || method == BT_METHOD_SIGNAL_D || method == BT_METHOD_SHIVA;
-}
-
-static bool accepts_alpha(bt_method method)
-{ return method == BT_METHOD_OU || method == BT_METHOD_REGIME_OU || method == BT_METHOD_EHD || method == BT_METHOD_SHIVA; }
-
-static bool accepts_decay(bt_method method)
-{ return method == BT_METHOD_EARLY_BURST || method == BT_METHOD_EHD; }
-
-static bool has_method(const bt_method *models, size_t count, bool (*predicate)(bt_method))
-{
-  for (size_t i = 0; i < count; ++i) if (predicate(models[i])) return true;
-  return false;
-}
-
-static bool includes_model(const bt_method *models, size_t count, bt_method method)
-{
-  for (size_t i = 0; i < count; ++i) if (models[i] == method) return true;
-  return false;
+  static const unsigned supported[BT_METHOD_COUNT] = {
+    [BT_METHOD_INSPECT] = CLI_BASIC,
+    [BT_METHOD_MIDPOINT] = CLI_BASIC,
+    [BT_METHOD_EXTEND_TIPS] = CLI_BASIC,
+    [BT_METHOD_UPGMA] = CLI_PREDICTORS,
+    [BT_METHOD_BROWNIAN] = CLI_COMPARE,
+    [BT_METHOD_MORLEY_BM] = CLI_COMPARE | CLI_GAUSSIAN,
+    [BT_METHOD_OU] = CLI_COMPARE | CLI_GAUSSIAN | CLI_ALPHA | CLI_OPTIMUM | CLI_STATIONARY_ROOT,
+    [BT_METHOD_EARLY_BURST] = CLI_COMPARE | CLI_GAUSSIAN | CLI_DECAY,
+    [BT_METHOD_EHD] = CLI_COMPARE | CLI_GAUSSIAN | CLI_ALPHA | CLI_OPTIMUM | CLI_DECAY,
+    [BT_METHOD_REGIME_OU] = CLI_COMPARE | CLI_GAUSSIAN | CLI_ALPHA | CLI_OPTIMUM | CLI_STATIONARY_ROOT | CLI_REGIMES,
+    [BT_METHOD_PGLS] = CLI_COMPARE | CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_PGLS_LAMBDA] = CLI_COMPARE | CLI_PREDICTORS | CLI_LAMBDA,
+    [BT_METHOD_PIC] = CLI_BASIC,
+    [BT_METHOD_DISCRETE] = CLI_BASIC,
+    [BT_METHOD_PARSIMONY] = CLI_BASIC,
+    [BT_METHOD_SIGNAL_D] = CLI_BASIC,
+    [BT_METHOD_SHIVA] = CLI_ALPHA
+  };
+  return (unsigned)method < BT_METHOD_COUNT ? supported[method] : 0;
 }
 
 static void request_options(bt_request *request, bt_method method, const options *opt,
@@ -332,14 +333,15 @@ static void request_options(bt_request *request, bt_method method, const options
   request->seed = opt->seed;
   request->keep_samples = opt->keep_samples;
   request->shiva = opt->shiva;
-  if (gaussian_method(method)) request->gaussian.root = opt->gaussian.root;
-  if (accepts_alpha(method) && method != BT_METHOD_SHIVA) {
-    request->gaussian.alpha = opt->gaussian.alpha;
-    request->gaussian.optimum = opt->gaussian.optimum;
-    request->gaussian.stationary_root = opt->gaussian.stationary_root && method != BT_METHOD_EHD;
+  unsigned supported = method_options(method);
+  if (supported & CLI_GAUSSIAN) {
+    request->gaussian.root = opt->gaussian.root;
+    if (supported & CLI_ALPHA) request->gaussian.alpha = opt->gaussian.alpha;
+    if (supported & CLI_OPTIMUM) request->gaussian.optimum = opt->gaussian.optimum;
+    if (supported & CLI_STATIONARY_ROOT) request->gaussian.stationary_root = opt->gaussian.stationary_root;
   }
-  if (accepts_decay(method)) request->gaussian.decay = opt->gaussian.decay;
-  if (method == BT_METHOD_REGIME_OU) {
+  if (supported & CLI_DECAY) request->gaussian.decay = opt->gaussian.decay;
+  if (supported & CLI_REGIMES) {
     request->gaussian.edge_optimum = edge_optimum;
     request->gaussian.edge_rate = edge_rate;
   }
@@ -762,7 +764,7 @@ static bool write_fit(const cli_inputs *input, const options *opt, const cli_tra
   bt_method method = opt->method;
   const void *fit = bt_result_data(result, method);
   const bt_brownian_result *bm = method == BT_METHOD_BROWNIAN ? fit : NULL;
-  const bt_gaussian_result *gaussian = gaussian_method(method) ? fit : NULL;
+  const bt_gaussian_result *gaussian = (method_options(method) & CLI_GAUSSIAN) ? fit : NULL;
   const bt_discrete_result *disc = method == BT_METHOD_DISCRETE ? fit : NULL;
   const bt_parsimony_result *pars = method == BT_METHOD_PARSIMONY ? fit : NULL;
   const bt_pic_result *pic = method == BT_METHOD_PIC ? fit : NULL;
@@ -909,7 +911,7 @@ static int run_cli(int argc, char **argv)
     puts("method\tcli_command");
     for (bt_method method = 0; method < BT_METHOD_COUNT; ++method) {
       const char *name = bt_method_name(method);
-      if (name) printf("%s\t%s\n", name, cli_method(method) ? name : "library");
+      if (name) printf("%s\t%s\n", name, method_options(method) ? name : "library");
     }
     return 0;
   }
@@ -917,7 +919,7 @@ static int run_cli(int argc, char **argv)
   opt.compare = !strcmp(opt.command, "compare");
   opt.method = BT_METHOD_COUNT;
   if (!opt.prepare && !opt.compare &&
-      (bt_method_lookup(opt.command, &opt.method) != CRPX_OK || !cli_method(opt.method))) {
+      (bt_method_lookup(opt.command, &opt.method) != CRPX_OK || !method_options(opt.method))) {
     fprintf(stderr, "Unknown CLI command: %s (see obuina methods)\n", opt.command); return 2;
   }
   bool explicit_trait = false;
@@ -970,37 +972,37 @@ static int run_cli(int argc, char **argv)
   bool fit = !tree_only && !inspect;
   bt_method models[BT_METHOD_COUNT] = { opt.method };
   size_t model_count = 1;
+  unsigned supported = method_options(opt.method);
   if (opt.compare) {
     column_list requested;
     if (!list_parse(opt.models, &requested)) { usage(stderr); return 2; }
     model_count = requested.count;
     bool valid = model_count >= 2 && model_count <= BT_METHOD_COUNT;
     for (size_t i = 0; valid && i < model_count; ++i) {
-      valid = bt_method_lookup(requested.items[i], &models[i]) == CRPX_OK &&
-        (models[i] == BT_METHOD_BROWNIAN || gaussian_method(models[i]) || regression_method(models[i]));
+      if (bt_method_lookup(requested.items[i], &models[i]) != CRPX_OK) { valid = false; break; }
+      unsigned candidate_options = method_options(models[i]);
+      valid = (candidate_options & CLI_COMPARE) != 0;
+      supported |= candidate_options;
     }
     list_free(&requested);
     if (!valid) { fprintf(stderr, "Use --models with at least two distinct Gaussian likelihood methods\n"); return 2; }
   }
   bool disc = opt.method == BT_METHOD_DISCRETE, pars = opt.method == BT_METHOD_PARSIMONY;
   bool signal = opt.method == BT_METHOD_SIGNAL_D, shiva = opt.method == BT_METHOD_SHIVA;
-  bool has_regimes = includes_model(models, model_count, BT_METHOD_REGIME_OU);
-  bool has_ou = includes_model(models, model_count, BT_METHOD_OU) || has_regimes;
-  bool has_ehd = includes_model(models, model_count, BT_METHOD_EHD);
-  bool has_pgls = includes_model(models, model_count, BT_METHOD_PGLS);
-  bool has_lambda = includes_model(models, model_count, BT_METHOD_PGLS_LAMBDA);
+  bool has_regimes = (supported & CLI_REGIMES) != 0;
   if ((!infer && !opt.tree) || ((fit || infer) && !opt.data) || (opt.models && !opt.compare)
-      || (opt.traits && (!fit || !opt.prefix)) || (has_pgls && !opt.predictor)
-      || (opt.predictor && !(infer || has_pgls || has_lambda))
+      || (opt.traits && (!fit || !opt.prefix)) || ((supported & CLI_REQUIRE_PREDICTORS) && !opt.predictor)
+      || (opt.predictor && !(supported & CLI_PREDICTORS))
       || (opt.ordered && (!pars || !opt.states)) || (opt.fit_rate && !disc) || (disc && opt.states == 1)
-      || (opt.states && !(disc || pars)) || (isfinite(opt.lambda) && !has_lambda)
+      || (opt.states && !(disc || pars)) || (isfinite(opt.lambda) && !(supported & CLI_LAMBDA))
       || (opt.keep_samples && !opt.prefix) || ((opt.simulations || opt.seed_set || opt.keep_samples) && !signal)
       || (signal && opt.allow_missing)
       || ((isfinite(opt.shiva.optimum_penalty) || isfinite(opt.shiva.variance_penalty) || opt.shiva.max_iterations) && !shiva)
-      || (opt.gaussian.stationary_root && !has_ou) || (isfinite(opt.gaussian.optimum) && !(has_ou || has_ehd))
-      || (isfinite(opt.gaussian.root) && !has_method(models, model_count, gaussian_method))
-      || (isfinite(opt.gaussian.alpha) && !has_method(models, model_count, accepts_alpha))
-      || (isfinite(opt.gaussian.decay) && !has_method(models, model_count, accepts_decay))
+      || (opt.gaussian.stationary_root && !(supported & CLI_STATIONARY_ROOT))
+      || (isfinite(opt.gaussian.optimum) && !(supported & CLI_OPTIMUM))
+      || (isfinite(opt.gaussian.root) && !(supported & CLI_GAUSSIAN))
+      || (isfinite(opt.gaussian.alpha) && !(supported & CLI_ALPHA))
+      || (isfinite(opt.gaussian.decay) && !(supported & CLI_DECAY))
       || (!!opt.regimes != has_regimes) || (opt.regimes && opt.midpoint)) {
     usage(stderr); return 2;
   }

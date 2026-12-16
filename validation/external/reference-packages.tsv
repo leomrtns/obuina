@@ -1,6 +1,0 @@
-package	version	source
-ape	5.8-1	https://github.com/cran/ape/tree/82676497f56768c119ce5ba600e7c8db9f4ca486
-MASS	7.3-65	https://cran.r-project.org/package=MASS
-mvtnorm	1.3-3	https://cran.r-project.org/package=mvtnorm
-phytools	2.4-4	https://github.com/cran/phytools/tree/3c420d75f5d2f72aec19d9028233f0475e44f93b
-caper	1.0.4	https://github.com/cran/caper/tree/34d437ccdafce09f759006290666d67c93e1a725

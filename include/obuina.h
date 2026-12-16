@@ -5,11 +5,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <tree.h>
+#include "obuina_version.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define BT_VERSION "0.3.0"
 /* All functions return recoverable curupixa statuses. Constructors set *out=NULL
  * on failure. Results own their arrays; free with the matching function (NULL is
  * safe). Inputs are borrowed only during a call. Independent calls are reentrant.

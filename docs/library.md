@@ -92,8 +92,8 @@ done:
 `bt_compare` fits all candidates again on the supplied context. The comparison entries report the observed tip count, parameter count, log likelihood and information criteria. AICc is `NAN` when the sample is too small for the correction. The separate `bt_run` call demonstrates access to fitted parameters and ancestral arrays. The borrowed payload must not be freed separately. A generated tree is a special case: `bt_result_take_tree` transfers ownership to the caller, which then uses `crpx_tree_free`.
 
 For PGLS, `predictor_count` is the width of a node-major design matrix without the intercept. For categorical methods, a node-major vector of `size_t` states is paired with `state_count` and an explicit alphabet size. Some methods take no tree. Their request can be sent to `bt_run` with a null context. The [catalogue](index.md#method-catalogue) gives the right payload type for each method, including methods whose outputs are contrasts, state sets or simulated scores.
-## Calling from Python and adding methods
-`Tree.analyse` maps labelled observations to node IDs and passes them to the common C interface. It copies returned values before freeing the native result. Install or locate the shared library first. To use a particular installation, export `OBUINA_LIBRARY` with its absolute library path and make the corresponding `obuina.py` importable.
+## Calling from Python
+`Tree.analyse` maps labelled observations to node IDs and passes them to the common C interface. It copies returned values before freeing the native result. The [binding](../python/obuina.py) uses standard-library `ctypes`. To use a particular installation, export `OBUINA_LIBRARY` with its absolute library path and make the corresponding `obuina.py` importable.
 ```python
 from obuina import Tree, methods
 
@@ -102,4 +102,8 @@ with Tree("((A:1,B:2):1,C:2);") as tree:
     fit = tree.analyse("brownian", {"A": 1.0, "B": 3.0, "C": 4.0})
     print(fit["root_mean"])
 ```
-A C extension should introduce a new stable method ID when the requested operation changes, place shared inputs in the request and use typed fields for model-specific options. Register a result and its destructor together. Append method IDs rather than renumbering published ones. Tests should exercise the common request path, verify its input and result ownership, and check limiting cases against existing methods when two models coincide. Ensure the method catalogue records the new inputs and supports comparisons only for compatible likelihoods.
+Use a separate tree per concurrent worker, or synchronise its mutation and destruction. The binding releases the GIL during C calls. To make an independent tree with the same topology and lengths, construct `Tree(tree.newick)`.
+## Adding a method
+The [dispatcher](../src/analysis.c) connects common requests to numerical implementations. The [CLI](../src/cli.c) and Python binding adapt input and output for that interface. To introduce a distinct operation, append a stable method ID. Put shared data in the request and use typed fields for method options. Register the result and its destructor together.
+
+The [native common API tests](../tests/test_analysis.c) show how to exercise the dispatcher and ownership. Check analytic limiting cases when two models coincide. Use the [method catalogue](index.md#method-catalogue) to record the new inputs and the type of result. Include the new method in model comparison only for compatible likelihoods.

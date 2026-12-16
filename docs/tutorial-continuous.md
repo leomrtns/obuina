@@ -2,7 +2,7 @@
 tags: [phylogenetics, ASR, PCM, Brownian-motion, PGLS, tutorial]
 ---
 # Continuous traits: Brownian ASR, contrasts and PGLS
-[Tutorial contents](asr-pcm-tutorial.md) · [Next: discrete traits](tutorial-discrete.md)
+[Method catalogue and tutorials](index.md)
 
 This chapter uses one evolutionary covariance in three ways: estimate the process and reconstruct ancestral values, form independent contrasts, and fit a regression. Obuina implements all three. Throughout, $n$ is the number of observed tips and $N$ the number of all nodes. Branch lengths need not produce equal tip depths.
 ## 1. Brownian motion along a tree
@@ -132,7 +132,7 @@ The parent summary uses the same inverse-variance mean and variance-factor recur
 For the hand example, the contrast at I is $-3/\sqrt3\approx-1.732051$. At R it is $-5/\sqrt{17/3}\approx-2.100420$. Their squared sum is $126/17$, the same $S$ used in the Brownian fit. The output `variance` is the denominator's squared factor, $3$ or $17/3$, in branch units.
 
 ```sh
-build/obuina pic --tree examples/tree.nwk --data examples/traits.tsv --prefix results/tutorial/pic
+build/obuina pic --tree examples/tree.nwk --data examples/traits.tsv --prefix local/tutorial/pic
 ```
 
 The sign follows child order. For a two-trait analysis, calculate both traits' contrasts on the same tree with the same child ordering; swapping a node's children then reverses both signs consistently. Regress contrasts through the origin. The [ape PIC examples](https://search.r-project.org/CRAN/refmans/ape/html/pic.html) illustrate this convention.
@@ -180,8 +180,8 @@ With no predictors, PGLS reduces to fitting the Brownian root mean: its intercep
 After the [tutorial setup](asr-pcm-tutorial.md#4-set-up-the-worked-examples), run
 
 ```sh
-build/obuina brownian --tree examples/tree.nwk --data examples/traits.tsv --prefix results/tutorial/brownian
-build/obuina pgls --tree examples/tree.nwk --data examples/traits.tsv --predictor predictor --prefix results/tutorial/pgls
+build/obuina brownian --tree examples/tree.nwk --data examples/traits.tsv --prefix local/tutorial/brownian
+build/obuina pgls --tree examples/tree.nwk --data examples/traits.tsv --predictor predictor --prefix local/tutorial/pgls
 ```
 
 Expected values, rounded from the current implementation:

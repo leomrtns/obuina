@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(obuina VERSION 0.3.0 LANGUAGES C)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+configure_file(cmake/obuina_version.h.in generated/obuina_version.h @ONLY)
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
   set(BT_TOP_LEVEL ON)
 else()
@@ -30,6 +31,7 @@ target_compile_features(obuina PUBLIC c_std_17)
 set_target_properties(obuina PROPERTIES C_EXTENSIONS OFF VERSION ${PROJECT_VERSION} SOVERSION 0)
 target_include_directories(obuina PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
   $<BUILD_INTERFACE:${BT_CURUPIXA_SOURCE_DIR}/lib>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/curupixa>)
@@ -88,12 +90,28 @@ if(BT_BUILD_TESTS)
 endif()
 if(BT_VALIDATE_EXTERNAL)
   enable_testing()
-  include(cmake/ExternalValidation.cmake)
+  set(BT_EXTERNAL_PROFILE "quick" CACHE STRING "External validation profile (quick or release)")
+  set_property(CACHE BT_EXTERNAL_PROFILE PROPERTY STRINGS quick release)
+  if(NOT BT_EXTERNAL_PROFILE MATCHES "^(quick|release)$")
+    message(FATAL_ERROR "Set BT_EXTERNAL_PROFILE to quick or release.")
+  endif()
+  find_program(BT_RSCRIPT NAMES Rscript DOC "Rscript for optional external validation")
+  if(NOT BT_RSCRIPT)
+    message(FATAL_ERROR "External validation needs Rscript. See validation/REPORT.md.")
+  endif()
+  add_test(NAME external_validation
+    COMMAND "${BT_RSCRIPT}" --vanilla "${CMAKE_CURRENT_SOURCE_DIR}/validation/run.R"
+      "${BT_EXTERNAL_PROFILE}" "$<TARGET_FILE:obuina_cli>"
+      "${CMAKE_CURRENT_BINARY_DIR}/external-validation.md"
+      "${CMAKE_CURRENT_SOURCE_DIR}" "${BT_CURUPIXA_SOURCE_DIR}")
+  set_tests_properties(external_validation PROPERTIES LABELS external TIMEOUT 1200
+    ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1")
 endif()
 install(TARGETS obuina obuina_cli EXPORT obuinaTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES include/obuina.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES include/obuina.h "${CMAKE_CURRENT_BINARY_DIR}/generated/obuina_version.h"
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES "${BT_CURUPIXA_SOURCE_DIR}/lib/tree.h" "${BT_CURUPIXA_SOURCE_DIR}/lib/status.h"
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/curupixa)
 install(FILES python/obuina.py DESTINATION ${CMAKE_INSTALL_DATADIR}/obuina/python)

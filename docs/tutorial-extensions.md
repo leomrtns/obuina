@@ -2,7 +2,7 @@
 tags: [phylogenetics, PCM, OU, model-assumptions, tutorial]
 ---
 # Extensions, general trees and model-specific pitfalls
-[Tutorial contents](asr-pcm-tutorial.md) · [Previous: discrete traits](tutorial-discrete.md)
+[Method catalogue and tutorials](index.md)
 
 Obuina fits OU, Pagel's $\lambda$, early burst and related continuous models. This chapter explains their conventions and describes additional ideas such as directional trend, ordered CTMC and non-Gaussian regression. See the [method catalogue](index.md) for the available requests and the [model comparison tutorial](tutorial-model-comparison.md) for an example.
 ## 1. Ornstein–Uhlenbeck evolution
@@ -129,7 +129,7 @@ A tree-based model assumes that shared paths represent a source of shared variat
 The current UPGMA command can construct a descriptive dendrogram from Euclidean metadata distances:
 
 ```sh
-build/obuina upgma --data examples/traits.tsv --trait value --predictor predictor --prefix results/tutorial/clustering
+build/obuina upgma --data examples/traits.tsv --trait value --predictor predictor --prefix local/tutorial/clustering
 ```
 
 Use this only after the [tutorial output-directory setup](asr-pcm-tutorial.md#4-set-up-the-worked-examples). Features with different units need a justified scaling. If the response helps construct its own tree, that tree cannot serve as independent evidence for the response's phylogenetic signal or provide ordinary fixed-covariance regression calibration without accounting for that construction. An independent tree or explicitly joint inference would address a different statistical design.

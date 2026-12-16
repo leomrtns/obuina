@@ -1,24 +1,6 @@
 # Current limitations and work queue
 This document separates the initial usable methods from extensions that need methodological and numerical decisions. Each entry has a stable identifier so subsequent changes can address one problem and its acceptance checks at a time. Model assumptions and formulae appear in [methods.md](methods.md); dependency findings appear in [curupixa-issues.md](curupixa-issues.md).
-## Compatibility
-| Combination | Current support | Restriction |
-|---|---|---|
-| Non-ultrametric tree + continuous ASR | Brownian and other Gaussian models | Positive lengths and informative observed values. EHD parameter recovery depends on observed tip ages |
-| Non-ultrametric tree + continuous PCM | PIC and Brownian or λ PGLS | PIC bifurcating; valid root and evolutionary scale |
-| Automatic optimum and variance shift search | ShiVa | One scalar response, one attraction parameter, ultrametric tree |
-| Signal in a binary trait | Fritz and Purvis's D | Both states must be present, with complete tip states and positive branch lengths |
-| Compositional contrasts | CLR, orthonormal ILR and ALR coordinates, vector PIC | Positive parts by default; ALR changes the geometry of distances |
-| Non-ultrametric tree + unordered classes | Equal-rates CTMC and parsimony | CTMC fixed uniform frequencies; parsimony ignores lengths |
-| Ordered natural-number states | Ordered parsimony | Unit cost per integer step; finite declared alphabet |
-| Ordered likelihood, count response, ordinal PCM | Deferred | Requires a specified generator or observation/link model |
-| Unrooted input | Explicit midpoint preparation | Biological root remains an assumption; Newick alone cannot establish it |
-| No tree | Numeric Euclidean UPGMA | Descriptive, complete features, manually scaled units |
-| Missing traits | Brownian likelihood/predictions, discrete unknowns, PIC observed subtree, PGLS complete cases | Explicit CLI/Python policy for omitted rows/keys; ignorable missingness assumptions |
-| Polytomies | Brownian ASR, PGLS, CTMC, hard-polytomy parsimony | PIC rejects unary or multifurcating internal nodes |
-| Zero branch lengths | CTMC, parsimony, inspection/preparation | Continuous methods reject them; impossible CTMC data return an error |
-| Several traits | Independent CLI/API batches; multiple PGLS predictors and UPGMA features | No joint multivariate evolutionary covariance or borrowing between trait columns |
-| Uncertain discrete observations | C/Python observation-likelihood vectors | Explicit likelihood semantics/alphabet; no soft-vector TSV format yet |
-| Continuous measurement error | Deferred | Exact observed values are assumed; missing values have a different treatment |
+The [method catalogue](index.md#method-catalogue) lists current combinations of methods, observations and tree requirements.
 ## Rooting and temporal preparation
 - **TREE-01: Additional rooting methods.** Midpoint rooting can fail under rate heterogeneity and sampling imbalance. Add outgroup edge rooting, minimum-variance rooting and, with dates, least-squares temporal rooting. Acceptance: known-root simulations, root uncertainty reporting, serial sampling tests and preservation of taxon distances. Nonreversible trait models would make likelihood sensitive to the chosen root; symmetric models generally cannot identify it alone.
 - **TREE-02: General ultrametric optimisation.** The current terminal-extension routine solves a restricted linear programme with internal lengths fixed. Implement a separately named fixed-topology constrained fit that can change internal lengths, with an explicit objective (for example branch-length deviations under L1, or patristic deviations under least squares), nonnegative edges, constraints and convergence diagnostics. Acceptance: independent optimiser comparisons, exact small cases and changed-distance reports. A numerical projection by itself does not establish calibrated ages.
@@ -44,4 +26,4 @@ This document separates the initial usable methods from extensions that need met
 - **NUM-01: Extreme scales and boundary variances.** Finite inputs can still overflow intermediate depth/contrast/SSE calculations; ill-conditioned Brownian covariance can fail Cholesky. Very small variation can underflow a variance, and nearly exact regression fits can leave round-off residuals. Add carefully documented scaling/conditioning diagnostics and boundary-result semantics. Current functions return recoverable errors instead of committing failed results. Rescaling measurements and branch units is currently the user's responsibility.
 - **API-01: Public ABI evolution.** The common API uses opaque contexts and results and a size-tagged request. Specialised result structures remain public. Compile against the matching headers. Cross-release ABI testing of installed C/C++ consumers and bindings remains open.
 - **BUILD-01: Portability and distribution.** Linux/GCC is the tested target. macOS shared-library discovery/install paths and Windows exports/installers need validation. Add package metadata, CI and reproducible dependency provisioning after repository hosting is chosen. The default source dependency is the sibling curupixa checkout, whose tested commit is recorded in the dependency report.
-- **VALIDATE-01: External cross-package comparisons.** The native suite uses independently derived small cases. External tools are useful as development references when matching tree data, root conventions, objectives and normalisation. They are not build or runtime dependencies.
+- **VALIDATE-01: Further external comparisons.** The [validation report](../validation/REPORT.md) documents currently checked estimators. Add reference comparisons for other model families as their root conventions, objectives and normalisation are aligned.
