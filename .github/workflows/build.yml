@@ -32,14 +32,14 @@ jobs:
             -DBUILD_SHARED_LIBS=${{ matrix.mode == 'system-shared' && 'ON' || 'OFF' }} \
             -DCURUPIXA_BUILD_TESTS=OFF -DCURUPIXA_BUILD_GENE_SPECIES=OFF -DCURUPIXA_BUILD_INFERENCE=OFF
           cmake --build build-curupixa --parallel 4
-          cmake --install build-curupixa --prefix "$RUNNER_TEMP/curupixa"
+          cmake --install build-curupixa --prefix "$GITHUB_WORKSPACE/build-curupixa/install"
 
       - name: Build, test and install Obuina
         run: |
           options=()
           case "${{ matrix.mode }}" in
             local) options=(-DFETCHCONTENT_SOURCE_DIR_CURUPIXA="$PWD/curupixa") ;;
-            system-*) options=(-DCURUPIXA_USE_SYSTEM=ON -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/curupixa") ;;
+            system-*) options=(-DCURUPIXA_USE_SYSTEM=ON -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/build-curupixa/install") ;;
           esac
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${options[@]}"
           cmake --build build --parallel 4
@@ -54,7 +54,7 @@ jobs:
         run: |
           mkdir client
           cat > client/CMakeLists.txt <<'EOF'
-          cmake_minimum_required(VERSION 3.16)
+          cmake_minimum_required(VERSION 3.21)
           project(client C)
           find_package(obuina CONFIG REQUIRED)
           add_executable(client main.c)
@@ -72,6 +72,6 @@ jobs:
             return failed;
           }
           EOF
-          cmake -S client -B build-client -DCMAKE_PREFIX_PATH="$PWD/obuina;$PWD/curupixa"
+          cmake -S client -B build-client -DCMAKE_PREFIX_PATH="$PWD/obuina;$GITHUB_WORKSPACE/build-curupixa/install"
           cmake --build build-client
           ./build-client/client

@@ -5,7 +5,7 @@ Obuina is a C17 library and command-line tool for ancestral state reconstruction
 
 Obuina uses [Curupixa](https://github.com/leomrtns/curupixa) for tree and numerical routines. Every method is available through the common C request interface. The [method catalogue](docs/index.md) lists the models, what they need and how to call them.
 ## Build and test
-You need a C17 compiler, CMake 3.16 or newer, Git and network access to GitHub. A plain clone is enough.
+You need a C17 compiler and CMake 3.21 or newer. The default build uses Git and network access to GitHub. A plain clone is enough.
 ```sh
 git clone https://github.com/leomrtns/obuina.git
 cd obuina

@@ -3,7 +3,7 @@
 
 The C interface uses the same request lifecycle for all methods. The [common API example](../examples/common_api.c) runs a Gaussian comparison and Fritz and Purvis's D through one context. A context retains a snapshot of the tree and its Curupixa node IDs. A request supplies one method and its inputs. Set method-specific fields after calling `bt_request_init` with `sizeof(request)`. For Gaussian shape parameters or Pagel's λ, `NAN` requests estimation and a valid finite value fixes the parameter. The caller can free the original tree after creating the context if no further label-to-ID lookup is needed. Keep both the request arrays and the context alive through a call. The result owns its data and can be inspected independently of the request. The specialised `bt_*` functions remain available for existing callers.
 ## Build and link
-From the Obuina checkout, run these commands with a C17 compiler, Git and CMake 3.16 or newer. The default build tracks Curupixa's `main` branch. The same configure command also accepts a local source directory or an installed package. [Build modes](../readme.md#build-and-test)
+From the Obuina checkout, run these commands with a C17 compiler and CMake 3.21 or newer. The default build uses Git to track Curupixa's `main` branch. The same configure command also accepts a local source directory or an installed package. [Build modes](../readme.md#build-and-test)
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib
 cmake --build build -j 4
