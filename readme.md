@@ -1,5 +1,5 @@
 # Obuina
-The name comes from a Brazilian tree. The public C prefix `bt_` continues to mean **branching traits**.
+The name comes from a Brazilian tree, the [Brazilian rosewood](https://en.wikipedia.org/wiki/Dalbergia_nigra).
 
 Obuina is a C17 library and command-line tool for ancestral state reconstruction (ASR) and phylogenetic comparative methods (PCM). It models numerical measurements, categorical classes and ordered states along a supplied tree. Taxa can represent species, samples or other entities with a defensible shared branching history; sequence data are optional.
 
