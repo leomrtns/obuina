@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MIT
 """Exercise every advertised method through the Python binding to the common ABI."""
 import math
+import logging
 import os
 from pathlib import Path
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, local
 
 os.environ["OBUINA_LIBRARY"] = str(Path(sys.argv[1]).resolve())
 sys.path.insert(0, str(Path(sys.argv[2]) / "python"))
@@ -71,3 +74,35 @@ clr = run(analyse, "composition-transform", (2., 4., 8.))
 assert len(clr) == 3 and abs(sum(clr)) < 1e-12
 assert run(analyse, "composition-noise", (2., 4., 8.), predictors=(2., 4., 8.)) > 0
 assert tested == set(methods())
+
+# Start with no analysis context and share the tree across concurrent callers.
+# A thread-local sink makes a message sent to the wrong caller fail the test.
+observed = local()
+workers = 4
+first_use = Barrier(workers)
+
+
+def capture(level, message):
+  observed.messages.append((level, message))
+
+
+with Tree("(((A:1,B:1):1,(C:1,D:1):1):1,((E:1,F:1):1,(G:1,H:1):1):1);", logger=capture) as tree:
+  def concurrent_fit(_):
+    observed.messages = []
+    first_use.wait(timeout=10)
+    fit = tree.analyse("signal-d", states, seed=0, keep_samples=True)
+    assert observed.messages == [(logging.INFO, "Phylogenetic D: no simulation count supplied, "
+                                             "using 1000 replicates per null")]
+    return fit
+
+  with ThreadPoolExecutor(max_workers=workers) as executor:
+    results = list(executor.map(concurrent_fit, range(workers)))
+  assert all(result == signal for result in results)
+
+observed.messages = []
+try:
+  analyse("composition-transform", (0., 1.), logger=capture)
+except ValueError:
+  assert len(observed.messages) == 1 and observed.messages[0][0] == logging.ERROR
+else:
+  raise AssertionError("A zero part was accepted by the log-ratio transform")

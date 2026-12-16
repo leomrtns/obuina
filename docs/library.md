@@ -21,6 +21,14 @@ cc -std=c17 -Wall -Wextra -Wpedantic -I stage/include \
   compare-traits.c -L stage/lib -Wl,-rpath,"$PWD/stage/lib" -lobuina -o compare-traits
 ./compare-traits
 ```
+## Diagnostics and concurrent calls
+`bt_context_create_with_logger(tree, callback, user_data, &context)` sends diagnostics from context creation, `bt_run` and `bt_compare` to the caller. The callback has the signature `void callback(bt_log_level level, const char *message, void *user_data)`. It receives INFO when phylogenetic D uses the fallback simulation count, WARNING for fit flags such as non-identifiability, and ERROR for a failed operation. Read the return status even when using a callback. Copy a message if you need it after the callback returns. `bt_context_create` uses the silent default.
+
+When a context has a callback, Obuina temporarily installs a Curupixa error handler on the calling thread. It uses the upstream diagnostic to identify the source of a failed analysis and restores the caller’s previous handler before delivering messages. A recovered internal attempt can produce a Curupixa diagnostic, so Obuina sends an ERROR only when the operation returns a failure. Builds against older Curupixa checkouts report the returned status without the upstream function name. The CLI displays analysis diagnostics through Curupixa’s runtime logger. [Curupixa error reporting](https://github.com/leomrtns/curupixa/blob/main/docs/runtime-and-hashing.md#recoverable-errors-and-logging)
+
+In Python, pass `logger=logging.getLogger("obuina").log` to `Tree(newick, logger=...)` or to the module-level `analyse(..., logger=...)` for methods that use no tree. A custom callable receives a Python `logging` level and a string. Python input validation and native failure statuses raise exceptions as usual.
+
+A context holds an immutable tree snapshot. Analyses can share it across threads when their input arrays stay read-only and each call has its own output. The library gives each call its own mutable Curupixa workspaces and D simulations use two local random streams seeded by the request. A callback runs synchronously on the thread that made the call and may call the API again. Synchronise any shared state in the callback and let it return normally. Keep the callback data and shared inputs alive until every caller finishes. In Python, wait for all users of a `Tree` to finish before closing it.
 ## Prepare one trait and compare candidate models
 This eight-taxon teaching example has unequal tip depths. The fitted response is the same for every request. When copying observations from a table, map taxon names to the Curupixa IDs of the matching terminal nodes. The positions below are filled by label to make that mapping explicit.
 ```c

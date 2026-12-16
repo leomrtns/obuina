@@ -184,7 +184,8 @@ typedef struct {
   double *random_scores, *brownian_scores;
 } bt_signal_result;
 /* Binary states at all tips, with both states present. Zero simulations selects
- * the 1000-replicate fallback and logs at INFO. Seed 0 is a valid explicit seed. */
+ * the 1000-replicate fallback. A logged analysis context reports it at INFO.
+ * Seed 0 is a valid explicit seed. */
 crpx_status bt_signal_d(const crpx_tree *tree, const size_t *states, size_t simulations,
                         uint64_t seed, bool keep_samples, bt_signal_result **out);
 void bt_signal_free(bt_signal_result *result);
@@ -230,6 +231,12 @@ void bt_composition_pic_free(bt_composition_pic_result *result);
 typedef struct bt_context bt_context;
 typedef struct bt_result bt_result;
 
+typedef enum { BT_LOG_ERROR = 1, BT_LOG_WARNING = 2, BT_LOG_INFO = 3 } bt_log_level;
+/* Called synchronously on the calling thread, without an Obuina lock. The
+ * message is borrowed until the callback returns. Shared callback data must
+ * be thread-safe. The callback must not destroy objects used by the call. */
+typedef void (*bt_log_fn)(bt_log_level level, const char *message, void *user_data);
+
 /* Requests borrow all arrays until bt_run returns. Initialise with the sizeof
  * the caller's type, preserving its size field. value_count and state_count
  * count array elements. columns and predictor_count give matrix widths, except
@@ -263,9 +270,14 @@ typedef struct {
 const char *bt_method_name(bt_method method);
 crpx_status bt_method_lookup(const char *name, bt_method *out);
 crpx_status bt_request_init(bt_request *request, size_t size, bt_method method);
-/* The context owns a topology snapshot retaining the input node IDs. Pass NULL
- * as tree for tree-independent requests, or pass NULL as their context. */
+/* The context owns an immutable snapshot retaining the input node IDs. Calls
+ * may share it with separate outputs and read-only inputs. Free it after all
+ * calls have returned. Pass NULL as tree for tree-independent requests. */
 crpx_status bt_context_create(const crpx_tree *tree, bt_context **out);
+/* Opt in to diagnostics for creation, run and compare. The context borrows
+ * user_data for its lifetime. A NULL callback disables messages. The return
+ * status remains authoritative. */
+crpx_status bt_context_create_with_logger(const crpx_tree *tree, bt_log_fn log, void *user_data, bt_context **out);
 size_t bt_context_node_count(const bt_context *context);
 void bt_context_free(bt_context *context);
 crpx_status bt_run(const bt_context *context, const bt_request *request, bt_result **out);

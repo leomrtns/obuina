@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "obuina.h"
+#include <curupixa/global/global_variable.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <math.h>
@@ -10,6 +11,26 @@
 
 typedef struct { char *text; char ***row; size_t rows, columns; } table;
 typedef struct { const char *name; size_t row; } named_row;
+typedef struct {
+  crpx_global_t runtime;
+  bool error_reported;
+} cli_diagnostics;
+
+static void cli_log(bt_log_level level, const char *message, void *user_data)
+{
+  cli_diagnostics *diagnostics = user_data;
+  if (level == BT_LOG_ERROR) diagnostics->error_reported = true;
+  if (!diagnostics->runtime) {
+    fprintf(stderr, "obuina: %s\n", message);
+  } else if (level == BT_LOG_ERROR) {
+    crpx_logger_error(diagnostics->runtime, "%s", message);
+  } else if (level == BT_LOG_WARNING) {
+    crpx_logger_warning(diagnostics->runtime, "%s", message);
+  } else {
+    crpx_logger_info(diagnostics->runtime, "%s", message);
+  }
+}
+
 typedef struct {
   const char *command, *tree, *data, *trait, *predictor, *prefix, *traits;
   const char *models, *regimes;
@@ -351,6 +372,7 @@ typedef struct {
   table data;
   crpx_tree *tree;
   bt_context *context;
+  cli_diagnostics diagnostics;
   bt_tree_info info;
   size_t *tip_rows, *predictor_columns;
   column_list predictor_names;
@@ -360,6 +382,7 @@ typedef struct {
 static void inputs_free(cli_inputs *input)
 {
   bt_context_free(input->context);
+  crpx_global_finalise(input->diagnostics.runtime);
   crpx_tree_free(input->tree);
   table_free(&input->data);
   list_free(&input->predictor_names);
@@ -371,13 +394,13 @@ static void inputs_free(cli_inputs *input)
 
 /* Call the same dispatcher for tree preparation and analysis. Take the new
  * tree only after success, keeping its child IDs for later metadata mapping. */
-static crpx_status transform_tree(crpx_tree **tree, bt_method method, double *added)
+static crpx_status transform_tree(crpx_tree **tree, bt_method method, double *added, cli_diagnostics *diagnostics)
 {
   bt_context *context = NULL;
   bt_result *result = NULL;
   bt_request request;
   (void)bt_request_init(&request, sizeof(request), method);
-  crpx_status status = bt_context_create(*tree, &context);
+  crpx_status status = bt_context_create_with_logger(*tree, cli_log, diagnostics, &context);
   if (status == CRPX_OK) status = bt_run(context, &request, &result);
   if (status == CRPX_OK) {
     crpx_tree *replacement = bt_result_take_tree(result, added);
@@ -397,6 +420,7 @@ static crpx_status infer_tree(cli_inputs *input, const options *opt, size_t taxo
   if (columns > SIZE_MAX / taxa / sizeof(double)) return CRPX_ERROR_OVERFLOW;
   const char **names = calloc(taxa, sizeof(*names));
   double *features = malloc(taxa * columns * sizeof(*features));
+  bt_context *context = NULL;
   bt_result *result = NULL;
   crpx_status status = CRPX_ERROR_ALLOCATION;
   if (!names || !features) goto done;
@@ -418,10 +442,12 @@ static crpx_status infer_tree(cli_inputs *input, const options *opt, size_t taxo
   request.values = features;
   request.value_count = taxa * columns;
   request.columns = columns;
-  status = bt_run(NULL, &request, &result);
+  status = bt_context_create_with_logger(NULL, cli_log, &input->diagnostics, &context);
+  if (status == CRPX_OK) status = bt_run(context, &request, &result);
   if (status == CRPX_OK) input->tree = bt_result_take_tree(result, NULL);
  done:
   bt_result_free(result);
+  bt_context_free(context);
   free(features);
   free(names);
   return status;
@@ -507,10 +533,11 @@ static crpx_status inputs_load(cli_inputs *input, const options *opt, bool fit)
     if (status != CRPX_OK) fprintf(stderr, "Newick error at byte %zu\n", offset);
   }
   if (status != CRPX_OK) goto done;
-  if (opt->midpoint) status = transform_tree(&input->tree, BT_METHOD_MIDPOINT, NULL);
-  if (status == CRPX_OK && opt->extend) status = transform_tree(&input->tree, BT_METHOD_EXTEND_TIPS, &input->added);
+  if (opt->midpoint) status = transform_tree(&input->tree, BT_METHOD_MIDPOINT, NULL, &input->diagnostics);
+  if (status == CRPX_OK && opt->extend)
+    status = transform_tree(&input->tree, BT_METHOD_EXTEND_TIPS, &input->added, &input->diagnostics);
   if (status != CRPX_OK) goto done;
-  status = bt_context_create(input->tree, &input->context);
+  status = bt_context_create_with_logger(input->tree, cli_log, &input->diagnostics, &input->context);
   if (status != CRPX_OK) goto done;
 
   bt_request request;
@@ -866,13 +893,15 @@ static crpx_status run_trait(const cli_inputs *input, const options *opt, const 
   return status;
 }
 
-static void report(crpx_status status)
+static void report(cli_diagnostics *diagnostics, crpx_status status)
 {
-  if (status != CRPX_OK)
-    fprintf(stderr, "obuina: %s (see docs/methods.md for method restrictions)\n", crpx_status_string(status));
+  /* Library failures have already reached the sink. Report CLI failures here. */
+  if (status != CRPX_OK && !diagnostics->error_reported)
+    cli_log(BT_LOG_ERROR, crpx_status_string(status), diagnostics);
+  diagnostics->error_reported = false;
 }
 
-static int run_batch(const cli_inputs *input, const options *opt, const column_list *traits,
+static int run_batch(cli_inputs *input, const options *opt, const column_list *traits,
                      const bt_method *models, size_t count)
 {
   size_t length = strlen(opt->prefix);
@@ -889,7 +918,7 @@ static int run_batch(const cli_inputs *input, const options *opt, const column_l
     snprintf(prefix, length + 40, "%s.trait%zu", opt->prefix, i + 1);
     next.trait = traits->items[i];
     crpx_status status = run_trait(input, &next, models, count);
-    report(status);
+    report(&input->diagnostics, status);
     fprintf(manifest, "%s\t%s\t%s\n", next.trait, prefix, status == CRPX_OK ? "ok" : "error");
     if (status != CRPX_OK) result = 1;
   }
@@ -1008,7 +1037,7 @@ static int run_cli(int argc, char **argv)
   }
   column_list traits = {0};
   if (opt.traits && !list_parse(opt.traits, &traits)) return 2;
-  cli_inputs input = {0};
+  cli_inputs input = { .diagnostics.runtime = crpx_global_init(1, "info") };
   crpx_status status = inputs_load(&input, &opt, fit);
   int result = 1;
   if (status == CRPX_OK) {
@@ -1025,7 +1054,7 @@ static int run_cli(int argc, char **argv)
       if (status == CRPX_OK) result = 0;
     }
   }
-  report(status);
+  report(&input.diagnostics, status);
   inputs_free(&input);
   list_free(&traits);
   return result;

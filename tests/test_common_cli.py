@@ -100,6 +100,10 @@ with tempfile.TemporaryDirectory(prefix="obuina-common-cli-") as directory:
   assert 0.0 <= float(signal["random_p_score"]) <= 1.0
   default = run("signal-d", *shared, "--trait", "binary", "--prefix", work / "default")
   assert "[INFO]" in default.stderr and summary(work / "default")["simulations"] == "1000"
+  zero_length = work / "zero-length.nwk"
+  zero_length.write_text(tree.read_text().replace("(A:1,B:1):1", "(A:1,B:1):0"))
+  failed_d = run("signal-d", "--tree", zero_length, "--data", data, "--trait", "binary", success=False)
+  assert failed_d.stderr.count("[ERROR]") == 1 and "[ERROR] signal-d:" in failed_d.stderr
   for flags in (("--simulations", "0"), ("--seed", "18446744073709551616"), ("--keep-samples",)):
     run("signal-d", *shared, "--trait", "binary", *flags, success=False)
   run("brownian", *shared, "--seed", "1", success=False)

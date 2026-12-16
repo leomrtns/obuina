@@ -10,11 +10,23 @@ import ctypes as C
 import ctypes.util
 import os
 import math
+import logging
 from pathlib import Path
+from threading import RLock
 
 _size = C.c_size_t
 _id = C.c_uint32
 _doublep = C.POINTER(C.c_double)
+_LogCallback = C.CFUNCTYPE(None, C.c_int, C.c_char_p, C.c_void_p)
+_log_levels = {1: logging.ERROR, 2: logging.WARNING, 3: logging.INFO}
+
+
+def _log_callback(logger):
+  if logger is None:
+    return _LogCallback()
+  if not callable(logger):
+    raise TypeError("logger must accept (level, message)")
+  return _LogCallback(lambda level, message, _: logger(_log_levels[level], message.decode()))
 
 
 class _Brownian(C.Structure):
@@ -48,12 +60,18 @@ class _PGLS(C.Structure):
 
 
 _lib = None
+_library_lock = RLock()
 
 
 def _library():
   global _lib
-  if _lib is not None:
+  with _library_lock:
+    if _lib is None:
+      _lib = _load_library()
     return _lib
+
+
+def _load_library():
   path = os.environ.get("OBUINA_LIBRARY")
   if not path:
     base = Path(__file__).resolve().parents[1]
@@ -81,7 +99,6 @@ def _library():
   for name, (args, result) in signatures.items():
     function = getattr(lib, name)
     function.argtypes, function.restype = args, result
-  _lib = lib
   return lib
 
 
@@ -92,32 +109,43 @@ def _check(status):
 
 
 class Tree:
-  def __init__(self, newick: str):
+  def __init__(self, newick: str, *, logger=None):
     if "\0" in newick:
       raise ValueError("Newick contains a NUL byte")
-    self._pointer = C.c_void_p()
+    self._init_owner(C.c_void_p(), logger)
     offset = _size()
     status = _library().crpx_tree_from_newick(newick.encode(), C.byref(self._pointer), C.byref(offset))
     if status:
       raise ValueError(f"Newick parse failed at byte {offset.value}")
 
   @classmethod
-  def _adopt(cls, pointer):
+  def _adopt(cls, pointer, logger=None):
     tree = cls.__new__(cls)
-    tree._pointer = pointer
+    tree._init_owner(pointer, logger)
     return tree
+
+  def _init_owner(self, pointer, logger):
+    self._pointer = pointer
+    self._owner_lock = RLock()
+    self._analysis_context = C.c_void_p()
+    self._logger = logger
+    self._native_logger = _log_callback(logger)
 
   def _alive(self):
     if not self._pointer:
       raise ValueError("Tree has been closed")
 
   def _context(self):
-    self._alive()
-    if not getattr(self, "_analysis_context", None):
-      pointer = C.c_void_p()
-      _check(_analysis_library().bt_context_create(self._pointer, C.byref(pointer)))
-      self._analysis_context = pointer
-    return self._analysis_context
+    # ctypes releases the GIL. Publish only one snapshot on first use,
+    # then let concurrent calls share it with their own working memory.
+    with self._owner_lock:
+      self._alive()
+      if not self._analysis_context:
+        context = C.c_void_p()
+        _check(_analysis_library().bt_context_create_with_logger(
+          self._pointer, self._native_logger, None, C.byref(context)))
+        self._analysis_context = context
+      return self._analysis_context
 
   def analyse(self, method, values=None, **options):
     """Run any registered method against this tree using the common C API."""
@@ -141,12 +169,16 @@ class Tree:
     return [dict(_scalars(entry), method=lib.bt_method_name(entry.method).decode()) for entry in entries]
 
   def close(self):
-    if getattr(self, "_analysis_context", None):
-      _analysis_library().bt_context_free(self._analysis_context)
-      self._analysis_context = C.c_void_p()
-    if getattr(self, "_pointer", None):
-      _library().crpx_tree_free(self._pointer)
-      self._pointer = C.c_void_p()
+    """Release the tree after all calls using it have returned."""
+    if not hasattr(self, "_owner_lock"):
+      return
+    with self._owner_lock:
+      if self._analysis_context:
+        _analysis_library().bt_context_free(self._analysis_context)
+        self._analysis_context = C.c_void_p()
+      if self._pointer:
+        _library().crpx_tree_free(self._pointer)
+        self._pointer = C.c_void_p()
 
   def __enter__(self):
     self._alive()
@@ -225,9 +257,9 @@ class Tree:
     return self.analyse("extend-tips")
 
   @classmethod
-  def upgma(cls, metadata):
+  def upgma(cls, metadata, *, logger=None):
     """Build a descriptive tree from taxon -> sequence of scaled numeric features."""
-    return _analyse(None, "upgma", metadata=metadata, _tree_type=cls)
+    return _analyse(None, "upgma", metadata=metadata, _tree_type=cls, logger=logger)
 
   def _brownian_dict(self, fit, values):
     nodes = self.nodes
@@ -360,14 +392,20 @@ class _Vector(C.Structure):
 
 def _analysis_library():
   lib = _library()
-  if getattr(lib, "_analysis_ready", False):
+  with _library_lock:
+    if not getattr(lib, "_analysis_ready", False):
+      _bind_analysis(lib)
+      lib._analysis_ready = True
     return lib
+
+
+def _bind_analysis(lib):
   pointer = C.c_void_p
   signatures = {
     "bt_method_name": ([C.c_int], C.c_char_p),
     "bt_method_lookup": ([C.c_char_p, C.POINTER(C.c_int)], C.c_int),
     "bt_request_init": ([C.POINTER(_Request), _size, C.c_int], C.c_int),
-    "bt_context_create": ([pointer, C.POINTER(pointer)], C.c_int),
+    "bt_context_create_with_logger": ([pointer, _LogCallback, pointer, C.POINTER(pointer)], C.c_int),
     "bt_context_free": ([pointer], None),
     "bt_run": ([pointer, C.POINTER(_Request), C.POINTER(pointer)], C.c_int),
     "bt_result_data": ([pointer, C.c_int], pointer),
@@ -378,8 +416,6 @@ def _analysis_library():
   for name, (args, result) in signatures.items():
     function = getattr(lib, name)
     function.argtypes, function.restype = args, result
-  lib._analysis_ready = True
-  return lib
 
 
 def methods():
@@ -546,10 +582,10 @@ def _pgls_dict(fit):
           "sigma2": fit.sigma2, "log_likelihood": fit.log_likelihood, "used_tips": fit.tips}
 
 
-def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type):
+def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type, logger):
   if method in _tree_result_methods:
     added = C.c_double()
-    transformed = tree_type._adopt(C.c_void_p(lib.bt_result_take_tree(result, C.byref(added))))
+    transformed = tree_type._adopt(C.c_void_p(lib.bt_result_take_tree(result, C.byref(added))), logger)
     return (transformed, added.value) if method == "extend-tips" else transformed
   payload = lib.bt_result_data(result, kind)
   types = {"inspect": _TreeInfo, "brownian": _Brownian, "brownian-batch": _BrownianBatch,
@@ -606,17 +642,29 @@ def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type
 
 
 def _analyse(tree, method, values=None, *, predictors=(), matrix=None, metadata=None,
-             states=None, allow_missing=False, _tree_type=Tree, **options):
+             states=None, allow_missing=False, _tree_type=Tree, logger=None, **options):
   request, labels, sources = _request(tree, method, values, predictors, matrix, metadata,
                                       states, allow_missing, options)
   lib = _analysis_library()
-  context = tree._context() if tree is not None else None
+  owned_context = C.c_void_p()
+  if tree is not None:
+    if logger is not None:
+      raise TypeError("Pass logger when constructing the Tree")
+    logger = tree._logger
+    context = tree._context()
+  elif logger is not None:
+    native_logger = _log_callback(logger)
+    _check(lib.bt_context_create_with_logger(None, native_logger, None, C.byref(owned_context)))
+    context = owned_context
+  else:
+    context = None
   result = C.c_void_p()
-  _check(lib.bt_run(context, C.byref(request), C.byref(result)))
   try:
-    return _analysis_result(lib, result, tree, request.method, method, labels, sources, _tree_type)
+    _check(lib.bt_run(context, C.byref(request), C.byref(result)))
+    return _analysis_result(lib, result, tree, request.method, method, labels, sources, _tree_type, logger)
   finally:
     lib.bt_result_free(result)
+    lib.bt_context_free(owned_context)
 
 
 def analyse(method, values=None, **options):

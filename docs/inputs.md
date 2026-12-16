@@ -29,7 +29,7 @@ The CLI defaults to strict metadata coverage. `--missing estimate` permits absen
 
 `--traits a,b --prefix local/batch` fits independent traits. Each fit has a numbered prefix, such as `local/batch.trait1`. The `local/batch.traits.tsv` manifest identifies the trait, prefix and current status. The CLI continues after a column fails and returns a nonzero exit code if any fit fails. Check the manifest before using files that could remain from an earlier run. The [missing-data guide](missing-data-and-uncertainty.md) explains what each analysis does with unobserved tips and how to fit batches in C and Python.
 ## Read CLI outputs
-With `--prefix PATH`, the CLI writes files such as `PATH.nodes.tsv`. Create the parent directory before running the program. An existing file with the same name is replaced. Without a prefix, tables go to standard output and summaries to standard error. Use a prefix to keep multiple tables separate.
+With `--prefix PATH`, the CLI writes files such as `PATH.nodes.tsv`. Create the parent directory before running the program. An existing file with the same name is replaced. Without a prefix, tables go to standard output and summaries share standard error with diagnostic messages. Use a prefix for a separate summary TSV.
 
 | File suffix | Contents |
 |---|---|

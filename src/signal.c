@@ -1,11 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-#include "obuina.h"
-#include <global/global_variable.h>
+#include "signal_internal.h"
+#include <curupixa/random_stream.h>
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
-
-#define BT_D_DEFAULT_SIMULATIONS 1000
 
 typedef struct {
   crpx_node_id node;
@@ -122,8 +120,8 @@ void bt_signal_free(bt_signal_result *result)
   free(result);
 }
 
-crpx_status bt_signal_d(const crpx_tree *tree, const size_t *states, size_t simulations,
-                        uint64_t seed, bool keep_samples, bt_signal_result **out)
+crpx_status bt_signal_d_run(const crpx_tree *tree, const size_t *states, size_t simulations,
+                           uint64_t seed, bool keep_samples, bool *used_fallback, bt_signal_result **out)
 {
   if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
   *out = NULL;
@@ -179,12 +177,8 @@ crpx_status bt_signal_d(const crpx_tree *tree, const size_t *states, size_t simu
   }
   if (!ones || ones == count) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
   if (!simulations) {
-    crpx_global_t logging = crpx_global_init(1, "info");
-    if (!logging) { status = CRPX_ERROR_ALLOCATION; goto done; }
     simulations = BT_D_DEFAULT_SIMULATIONS;
-    crpx_logger_info(logging, "Phylogenetic D: no simulation count supplied, using %zu replicates per null",
-                     simulations);
-    crpx_global_finalise(logging);
+    if (used_fallback) *used_fallback = true;
   }
   long double scale = sqrtl(max_length);
   for (size_t i = 0; i < n; ++i) {
@@ -243,4 +237,10 @@ crpx_status bt_signal_d(const crpx_tree *tree, const size_t *states, size_t simu
   bt_signal_free(result);
   free(length); free(step); free(weight); free(values); free(tips); free(ranks);
   return status;
+}
+
+crpx_status bt_signal_d(const crpx_tree *tree, const size_t *states, size_t simulations,
+                        uint64_t seed, bool keep_samples, bt_signal_result **out)
+{
+  return bt_signal_d_run(tree, states, simulations, seed, keep_samples, NULL, out);
 }

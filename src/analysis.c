@@ -1,10 +1,15 @@
 /* SPDX-License-Identifier: MIT */
-#include "obuina.h"
+#include "signal_internal.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-struct bt_context { crpx_tree *tree; };
+struct bt_context {
+  crpx_tree *tree;
+  bt_log_fn log;
+  void *user_data;
+};
 struct bt_result {
   bt_method method;
   void *data;
@@ -61,16 +66,90 @@ crpx_status bt_request_init(bt_request *request, size_t size, bt_method method)
   return CRPX_OK;
 }
 
-crpx_status bt_context_create(const crpx_tree *tree, bt_context **out)
+typedef struct {
+#ifdef CRPX_REPORT_STATUS
+  crpx_status_handler previous;
+#endif
+  crpx_status status;
+  char function[80];
+} upstream_error;
+
+#ifdef CRPX_REPORT_STATUS
+static void capture_upstream_error(void *user_data, crpx_status status, const char *file, int line,
+                                   const char *function)
 {
-  if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
+  upstream_error *error = user_data;
+  (void)file;
+  (void)line;
+  /* Propagation may report the same failure again. Keep its first location. */
+  if (error->status == CRPX_OK && function) {
+    error->status = status;
+    snprintf(error->function, sizeof(error->function), "%s", function);
+  }
+}
+#endif
+
+static void capture_begin(upstream_error *error, bt_log_fn log)
+{
+#ifdef CRPX_REPORT_STATUS
+  if (log) error->previous = crpx_status_set_handler(capture_upstream_error, error);
+#else
+  (void)error;
+  (void)log;
+#endif
+}
+
+static void capture_end(const upstream_error *error, bt_log_fn log)
+{
+#ifdef CRPX_REPORT_STATUS
+  if (log) crpx_status_set_handler(error->previous.callback, error->previous.user_data);
+#else
+  (void)error;
+  (void)log;
+#endif
+}
+
+static crpx_status report_error(bt_log_fn log, void *user_data, const char *operation, crpx_status status,
+                                const upstream_error *upstream)
+{
+  if (log && status != CRPX_OK) {
+    char message[256];
+    if (upstream && upstream->status == status)
+      snprintf(message, sizeof(message), "%s: %s in Curupixa %s", operation, crpx_status_string(status),
+               upstream->function);
+    else
+      snprintf(message, sizeof(message), "%s: %s", operation, crpx_status_string(status));
+    log(BT_LOG_ERROR, message, user_data);
+  }
+#ifdef CRPX_REPORT_STATUS
+  if (!log) return CRPX_REPORT_STATUS(status);
+#endif
+  return status;
+}
+
+crpx_status bt_context_create_with_logger(const crpx_tree *tree, bt_log_fn log, void *user_data, bt_context **out)
+{
+  if (!out) return report_error(log, user_data, "create analysis context", CRPX_ERROR_INVALID_ARGUMENT, NULL);
   *out = NULL;
   bt_context *context = calloc(1, sizeof(*context));
-  if (!context) return CRPX_ERROR_ALLOCATION;
+  if (!context) return report_error(log, user_data, "create analysis context", CRPX_ERROR_ALLOCATION, NULL);
+  upstream_error error = {0};
+  capture_begin(&error, log);
   crpx_status status = tree ? crpx_tree_clone(tree, &context->tree) : CRPX_OK;
-  if (status != CRPX_OK) { bt_context_free(context); return status; }
+  capture_end(&error, log);
+  if (status != CRPX_OK) {
+    bt_context_free(context);
+    return report_error(log, user_data, "create analysis context", status, &error);
+  }
+  context->log = log;
+  context->user_data = user_data;
   *out = context;
   return CRPX_OK;
+}
+
+crpx_status bt_context_create(const crpx_tree *tree, bt_context **out)
+{
+  return bt_context_create_with_logger(tree, NULL, NULL, out);
 }
 
 size_t bt_context_node_count(const bt_context *context)
@@ -147,7 +226,36 @@ static bool has_values(const bt_request *r, size_t rows, size_t columns)
   result->data = payload; \
 } while (0)
 
-crpx_status bt_run(const bt_context *context, const bt_request *r, bt_result **out)
+static void report_fit_warnings(const bt_context *context, const bt_result *result)
+{
+  if (!context || !context->log) return;
+  unsigned flags;
+  switch (result->method) {
+    case BT_METHOD_MORLEY_BM: case BT_METHOD_OU: case BT_METHOD_EARLY_BURST:
+    case BT_METHOD_EHD: case BT_METHOD_REGIME_OU:
+      flags = ((const bt_gaussian_result *)result->data)->flags;
+      break;
+    case BT_METHOD_PGLS_LAMBDA: flags = ((const bt_lambda_result *)result->data)->flags; break;
+    case BT_METHOD_SHIVA: flags = ((const bt_shiva_result *)result->data)->flags; break;
+    default: return;
+  }
+
+  /* A fit on a boundary can be valid. Warn on unidentified parameters or
+   * a search reaching its limit while retaining the result and its flags. */
+  if (!(flags & (BT_FIT_NONIDENTIFIABLE | BT_FIT_LIMIT))) return;
+  const char *name = bt_method_name(result->method);
+  char message[160];
+  if (flags & BT_FIT_NONIDENTIFIABLE) {
+    snprintf(message, sizeof(message), "%s: one or more fitted parameters are not identifiable", name);
+    context->log(BT_LOG_WARNING, message, context->user_data);
+  }
+  if (flags & BT_FIT_LIMIT) {
+    snprintf(message, sizeof(message), "%s: parameter search reached a limit or stalled", name);
+    context->log(BT_LOG_WARNING, message, context->user_data);
+  }
+}
+
+static crpx_status run(const bt_context *context, const bt_request *r, bool *used_d_fallback, bt_result **out)
 {
   if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
   *out = NULL;
@@ -220,7 +328,8 @@ crpx_status bt_run(const bt_context *context, const bt_request *r, bt_result **o
     case BT_METHOD_SIGNAL_D:
       if (r->states && r->state_count >= nodes)
         BT_RUN_TYPED(bt_signal_result,
-          bt_signal_d(tree, r->states, r->simulations, r->seed, r->keep_samples, &payload));
+          bt_signal_d_run(tree, r->states, r->simulations, r->seed, r->keep_samples,
+                          used_d_fallback, &payload));
       break;
     case BT_METHOD_SHIVA:
       if (has_values(r, nodes, 1))
@@ -256,6 +365,31 @@ crpx_status bt_run(const bt_context *context, const bt_request *r, bt_result **o
   if (status != CRPX_OK) { bt_result_free(result); return status; }
   *out = result;
   return CRPX_OK;
+}
+
+crpx_status bt_run(const bt_context *context, const bt_request *request, bt_result **out)
+{
+  bt_log_fn log = context ? context->log : NULL;
+  void *user_data = context ? context->user_data : NULL;
+  bool used_d_fallback = false;
+  upstream_error error = {0};
+  capture_begin(&error, log);
+  crpx_status status = run(context, request, &used_d_fallback, out);
+  capture_end(&error, log);
+  /* Deliver diagnostics after restoring the thread's Curupixa handler. A
+   * user callback can run another analysis with its own diagnostic scope. */
+  if (log && used_d_fallback) {
+    char message[128];
+    snprintf(message, sizeof(message), "Phylogenetic D: no simulation count supplied, using %u replicates per null",
+             BT_D_DEFAULT_SIMULATIONS);
+    log(BT_LOG_INFO, message, user_data);
+  }
+  if (status == CRPX_OK) {
+    report_fit_warnings(context, *out);
+    return status;
+  }
+  const char *method = request && request->size >= sizeof(*request) ? bt_method_name(request->method) : NULL;
+  return report_error(log, user_data, method ? method : "run analysis", status, &error);
 }
 
 static bool comparable(bt_method method)
@@ -305,8 +439,8 @@ static bt_comparison_entry comparison_entry(const bt_request *r, const bt_result
   return entry;
 }
 
-crpx_status bt_compare(const bt_context *context, const bt_request *requests, size_t count,
-                        bt_comparison_entry *entries)
+static crpx_status validate_comparison(const bt_context *context, const bt_request *requests, size_t count,
+                                      bt_comparison_entry *entries)
 {
   if (!context || !context->tree || !requests || !count || !entries) return CRPX_ERROR_INVALID_ARGUMENT;
   size_t nodes = bt_context_node_count(context);
@@ -326,11 +460,19 @@ crpx_status bt_compare(const bt_context *context, const bt_request *requests, si
         return CRPX_ERROR_INVALID_ARGUMENT;
     }
   }
+  return CRPX_OK;
+}
 
+crpx_status bt_compare(const bt_context *context, const bt_request *requests, size_t count,
+                       bt_comparison_entry *entries)
+{
+  bt_log_fn log = context ? context->log : NULL;
+  void *user_data = context ? context->user_data : NULL;
+  crpx_status status = validate_comparison(context, requests, count, entries);
+  if (status != CRPX_OK) return report_error(log, user_data, "compare models", status, NULL);
   /* Stage results so a failed candidate leaves the caller's output untouched. */
   bt_comparison_entry *staged = malloc(count * sizeof(*staged));
-  if (!staged) return CRPX_ERROR_ALLOCATION;
-  crpx_status status = CRPX_OK;
+  if (!staged) return report_error(log, user_data, "compare models", CRPX_ERROR_ALLOCATION, NULL);
   for (size_t i = 0; i < count; ++i) {
     bt_result *result = NULL;
     status = bt_run(context, &requests[i], &result);
