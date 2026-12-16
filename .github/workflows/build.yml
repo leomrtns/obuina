@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MIT
+name: Build and test
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fetch, local, system-static, system-shared]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check out Curupixa
+        if: matrix.mode != 'fetch'
+        uses: actions/checkout@v6
+        with:
+          repository: leomrtns/curupixa
+          ref: main
+          path: curupixa
+          persist-credentials: false
+
+      - name: Install Curupixa
+        if: startsWith(matrix.mode, 'system-')
+        run: |
+          cmake -S curupixa -B build-curupixa -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=${{ matrix.mode == 'system-shared' && 'ON' || 'OFF' }} \
+            -DCURUPIXA_BUILD_TESTS=OFF -DCURUPIXA_BUILD_GENE_SPECIES=OFF -DCURUPIXA_BUILD_INFERENCE=OFF
+          cmake --build build-curupixa --parallel 4
+          cmake --install build-curupixa --prefix "$RUNNER_TEMP/curupixa"
+
+      - name: Build, test and install Obuina
+        run: |
+          options=()
+          case "${{ matrix.mode }}" in
+            local) options=(-DFETCHCONTENT_SOURCE_DIR_CURUPIXA="$PWD/curupixa") ;;
+            system-*) options=(-DCURUPIXA_USE_SYSTEM=ON -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/curupixa") ;;
+          esac
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${options[@]}"
+          cmake --build build --parallel 4
+          # CMake skips the Python tests if it cannot find an interpreter.
+          ctest --test-dir build -N | grep -F common_interface
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix "$RUNNER_TEMP/obuina"
+          "$RUNNER_TEMP/obuina/bin/obuina" --version
+
+      - name: Compile and run a separate C client against the installation
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir client
+          cat > client/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(client C)
+          find_package(obuina CONFIG REQUIRED)
+          add_executable(client main.c)
+          target_link_libraries(client PRIVATE obuina::obuina)
+          EOF
+          cat > client/main.c <<'EOF'
+          #include <obuina.h>
+          #include <string.h>
+          int main(void)
+          {
+            crpx_tree *tree = NULL;
+            if (crpx_tree_from_newick("(A:1,B:1);", &tree, NULL) != CRPX_OK) return 1;
+            int failed = crpx_tree_leaf_count(tree) != 2 || strcmp(bt_version(), BT_VERSION) != 0;
+            crpx_tree_free(tree);
+            return failed;
+          }
+          EOF
+          cmake -S client -B build-client -DCMAKE_PREFIX_PATH="$PWD/obuina;$PWD/curupixa"
+          cmake --build build-client
+          ./build-client/client
