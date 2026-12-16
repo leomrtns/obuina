@@ -1,0 +1,8 @@
+/tmp/obuina-external-check/obuina
+morley-bm
+--tree
+/tmp/obuina-external-check/external-validation/quick/anc_ml/attempt-588826266b7c/anc-ml-synthetic/tree.nwk
+--data
+/tmp/obuina-external-check/external-validation/quick/anc_ml/attempt-588826266b7c/anc-ml-synthetic/trait.tsv
+--prefix
+/tmp/obuina-external-check/external-validation/quick/anc_ml/attempt-588826266b7c/anc-ml-synthetic/obuina

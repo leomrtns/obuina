@@ -1,0 +1,7 @@
+case	dataset	tips	seed	simulations	source	design
+d-fritz-purvis-clumped	Fritz and Purvis 16-tip example: clumped	16	7101	10000	Fritz and Purvis (2010), doi:10.1111/j.1523-1739.2010.01455.x; patterns in caper R/phylo.d.R	independent caper R seed 391; exact score and two simulated nulls
+d-fritz-purvis-brownian	Fritz and Purvis 16-tip example: brownian	16	7102	10000	Fritz and Purvis (2010), doi:10.1111/j.1523-1739.2010.01455.x; patterns in caper R/phylo.d.R	independent caper R seed 392; exact score and two simulated nulls
+d-fritz-purvis-random	Fritz and Purvis 16-tip example: random	16	7103	10000	Fritz and Purvis (2010), doi:10.1111/j.1523-1739.2010.01455.x; patterns in caper R/phylo.d.R	independent caper R seed 393; exact score and two simulated nulls
+d-fritz-purvis-dispersed	Fritz and Purvis 16-tip example: dispersed	16	7104	10000	Fritz and Purvis (2010), doi:10.1111/j.1523-1739.2010.01455.x; patterns in caper R/phylo.d.R	independent caper R seed 394; exact score and two simulated nulls
+d-unequal-depth-skew	Seeded 96-tip tree with nine positive states	96	7481	10000	Synthetic; ape::rtree with exponential branch lengths and ape::rTraitCont; generation seed 8015	independent caper R seed 483; exact score and two simulated nulls
+d-british-birds-red-list	Thomas (2008) BritishBirds, Red_list	181	7482	10000	caper bundled BritishBirds; Thomas (2008), Proc. R. Soc. B 275:2077–2083	independent caper R seed 493; exact score and two simulated nulls

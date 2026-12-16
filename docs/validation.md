@@ -52,7 +52,7 @@ The [benchmark](../tests/benchmark.py) generates balanced binary trees with unit
 PYTHONPATH=python python3 tests/benchmark.py --tips 1000 10000 100000
 ```
 
-These timings and complexity exceptions describe 0.1.0. Its wide-polytomy midpoint rebuilding could be quadratic. Version 0.2.0 adopts the upstream builder to remove that append bottleneck; dense PGLS still requires quadratic storage and cubic solve time. Current costs appear in [limitations.md](limitations.md) and [curupixa-issues.md](curupixa-issues.md).
+These timings and complexity exceptions describe 0.1.0. Its wide-polytomy midpoint rebuilding could be quadratic. Version 0.2.0 adopts the upstream builder to remove that append bottleneck; PGLS in that release still required quadratic storage and cubic solve time. Current costs appear in [limitations.md](limitations.md) and [curupixa-issues.md](curupixa-issues.md).
 
 ## 0.2.0 adoption and missing-data checks
 
@@ -67,3 +67,18 @@ The [missing-data guide](missing-data-and-uncertainty.md) provides reproducible 
 ```sh
 ASAN_OPTIONS=detect_leaks=0 python3 tests/test_missing_interfaces.py "$PWD/build-sanitise/obuina" "$PWD/build/libobuina.so" "$PWD"
 ```
+## 0.3.0 common request and model checks
+The 0.3.0 Release build passed **15/15 CTest groups** on Linux with GCC 14.2.0 and the pinned Curupixa checkout. The tests cover the native model calculations, common dispatch, legacy interfaces, CLI and Python parity, application examples and the compositional workflow.
+
+The [dynamic library example](library.md#prepare-one-trait-and-compare-candidate-models) fits four Gaussian models through one context on the same eight observations. It also borrows an OU result and releases it through the common result destructor. The accompanying [command-line example](tutorial-model-comparison.md#run-the-same-comparison-from-the-command-line) exports the same comparison. The example compiled and ran as an independent installed consumer both with the exported CMake target and with plain `cc`. The installed CLI reproduced the same comparison. The shared library links against the C and maths libraries, and these checks did not use R.
+
+| Reference | What to check |
+|---|---|
+| [Common API tests](../tests/test_analysis.c) | Method lookup, typed payloads, reusable tree snapshots, common masks and information criteria |
+| [Gaussian tests](../tests/test_gaussian.c) | Independent dense likelihoods, BM and Morley rate conventions, OU roots, early-burst and EHD limits, measured tips and ancestral predictions |
+| [λ regression tests](../tests/test_pgls_lambda.c) | Weighted regression at λ = 0, Brownian parity at λ = 1 and free λ on unequal depths or incomplete observations |
+| [Signal tests](../tests/test_signal.c) | Fritz and Purvis's published score patterns, exact small random-assignment distribution and reproducibility by seed |
+| [Shift tests](../tests/test_shiva.c) | No-shift covariance and recovery of separate optimum and variance shifts on a synthetic tree |
+| [Composition tests](../tests/test_composition.c) | Log-ratio coordinates, vector contrasts and independent calculations of the noise term |
+
+The reference calculations test particular estimators and numerical limits. For maintainer comparisons against pinned R references, see the [external validation protocol](external-validation.md). Agreement on these examples does not imply equivalence to all defaults or all searches in phytools, caper, ShiVa or another package. The normal installation does not require the external tools.

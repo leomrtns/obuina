@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "obuina.h"
 #include <continuous_traits.h>
+#include <prob_distribution.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -44,8 +45,7 @@ static crpx_status tree_prepare(const crpx_tree *tree, const double *values, con
     if (crpx_tree_first_child(tree, (crpx_node_id)node) == CRPX_NODE_NONE && isinf(values[node]))
       return CRPX_ERROR_INVALID_ARGUMENT;
   }
-  status = crpx_tree_workspace_new(CRPX_TREE_WORKSPACE_TRAVERSAL | CRPX_TREE_WORKSPACE_DEPTH,
-                                 &index->workspace);
+  status = crpx_tree_workspace_new(CRPX_TREE_WORKSPACE_TRAVERSAL, &index->workspace);
   if (status != CRPX_OK) return status;
   return crpx_tree_workspace_refresh(index->workspace, tree);
 }
@@ -114,6 +114,8 @@ static crpx_status observed_prepare(const crpx_tree *tree, const double *values,
   if (status == CRPX_OK) status = crpx_tree_builder_new(&builder);
   if (status != CRPX_OK) goto done;
   size_t tip = 0;
+  /* nearest/distance record the last retained ancestor and path length to it.
+   * Preserve the original root for Brownian likelihood; contract paths for PIC. */
   for (size_t i = 0; i < n; ++i) {
     crpx_node_id node = preorder[i], parent = crpx_tree_parent(tree, node);
     if (!descendants[node]) continue;
@@ -244,131 +246,167 @@ void bt_pgls_free(bt_pgls_result *result)
   free(result->coefficients); free(result->standard_errors); free(result);
 }
 
-static crpx_status cholesky(double *matrix, size_t n, double *logdet)
+typedef struct {
+  continuous_tree index;
+  const crpx_tree *tree;
+  const double *response, *predictors;
+  size_t n, p;
+  bool shared_history;
+  unsigned char *observed;
+  double *depth, *variance, *rows;
+  double *y, *design, *r, *qty;
+} gls_workspace;
+
+static void gls_clear(gls_workspace *gls)
 {
-  *logdet = 0.0;
-  for (size_t i = 0; i < n; ++i) {
-    for (size_t j = 0; j <= i; ++j) {
-      double value = matrix[i * n + j];
-      for (size_t k = 0; k < j; ++k) value -= matrix[i * n + k] * matrix[j * n + k];
-      if (!isfinite(value)) return CRPX_ERROR_OVERFLOW;
-      if (i == j) {
-        if (!(value > 0.0)) return CRPX_ERROR_INVALID_ARGUMENT;
-        matrix[i * n + i] = sqrt(value);
-        *logdet += log(value);
-      } else matrix[i * n + j] = value / matrix[j * n + j];
-    }
-  }
-  return CRPX_OK;
+  free(gls->observed); free(gls->depth); free(gls->variance); free(gls->rows);
+  free(gls->y); free(gls->design); free(gls->r); free(gls->qty);
+  tree_clear(&gls->index);
 }
 
-crpx_status bt_pgls(const crpx_tree *tree, const double *response, const double *predictors,
-                   size_t columns, bt_pgls_result **out)
+static crpx_status gls_prepare(gls_workspace *gls, const crpx_tree *tree, const double *response,
+                               const double *predictors, size_t columns)
 {
-  continuous_tree index = {0};
-  bt_pgls_result *result = NULL;
-  double *depth = NULL, *covariance = NULL, *design = NULL, *y = NULL, *r = NULL, *qty = NULL, *work = NULL;
-  crpx_node_id *tips = NULL;
-  size_t *first_tip = NULL, *after_tip = NULL;
-  unsigned char *complete = NULL;
-  crpx_status status;
-  if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
-  *out = NULL;
   if (columns && !predictors) return CRPX_ERROR_INVALID_ARGUMENT;
-  if (columns == SIZE_MAX) return CRPX_ERROR_OVERFLOW;
-  status = tree_prepare(tree, response, &index);
-  if (status != CRPX_OK) goto done;
-  size_t n = 0, p = columns + 1;
-  if (columns && index.nodes > SIZE_MAX / columns) { status = CRPX_ERROR_OVERFLOW; goto done; }
-  complete = calloc(index.nodes, sizeof(*complete));
-  if (!complete) { status = CRPX_ERROR_ALLOCATION; goto done; }
-  for (size_t node = 0; node < index.nodes; ++node) {
+  if (columns > SIZE_MAX - 2) return CRPX_ERROR_OVERFLOW;
+  crpx_status status = tree_prepare(tree, response, &gls->index);
+  if (status != CRPX_OK) return status;
+  gls->tree = tree;
+  gls->response = response;
+  gls->predictors = predictors;
+  gls->p = columns + 1;
+  size_t nodes = gls->index.nodes, p = gls->p;
+  if (nodes > SIZE_MAX / (p + 1) / sizeof(double) || p > SIZE_MAX / p / sizeof(double))
+    return CRPX_ERROR_OVERFLOW;
+  gls->observed = calloc(nodes, sizeof(*gls->observed));
+  if (!gls->observed) return CRPX_ERROR_ALLOCATION;
+  for (size_t node = 0; node < nodes; ++node) {
     if (crpx_tree_first_child(tree, (crpx_node_id)node) != CRPX_NODE_NONE) continue;
     bool observed = isfinite(response[node]);
     for (size_t j = 0; j < columns; ++j) {
       double value = predictors[node * columns + j];
-      if (isinf(value)) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
+      if (isinf(value)) return CRPX_ERROR_INVALID_ARGUMENT;
       if (isnan(value)) observed = false;
     }
-    if (observed) { complete[node] = 1; ++n; }
+    if (observed) { gls->observed[node] = 1; ++gls->n; }
   }
-  if (n <= p) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
-  if (n > SIZE_MAX / n / sizeof(double) || p > SIZE_MAX / p / sizeof(double) ||
-      n > SIZE_MAX / p / sizeof(double) || (columns && index.nodes > SIZE_MAX / columns)) {
-    status = CRPX_ERROR_OVERFLOW; goto done;
-  }
-  depth = calloc(index.nodes, sizeof(double));
-  first_tip = malloc(index.nodes * sizeof(size_t));
-  after_tip = malloc(index.nodes * sizeof(size_t));
-  tips = malloc(n * sizeof(*tips));
-  covariance = malloc(n * n * sizeof(double));
-  design = malloc(n * p * sizeof(double));
-  y = malloc(n * sizeof(double));
-  r = calloc(p * p, sizeof(double));
-  qty = calloc(p, sizeof(double));
-  work = malloc(p * sizeof(double));
-  result = calloc(1, sizeof(*result));
-  if (!depth || !first_tip || !after_tip || !tips || !covariance || !design || !y || !r || !qty || !work || !result) {
-    status = CRPX_ERROR_ALLOCATION; goto done;
-  }
-  result->tips = n; result->parameters = p;
-  result->coefficients = calloc(p, sizeof(double));
-  result->standard_errors = calloc(p, sizeof(double));
-  if (!result->coefficients || !result->standard_errors) { status = CRPX_ERROR_ALLOCATION; goto done; }
-  const crpx_node_id *preorder = crpx_tree_workspace_preorder(index.workspace);
-  size_t tip_count = 0;
-  for (size_t i = 0; i < index.nodes; ++i) {
+  size_t n = gls->n;
+  if (n <= p) return CRPX_ERROR_INVALID_ARGUMENT;
+
+  gls->depth = calloc(nodes, sizeof(*gls->depth));
+  gls->variance = malloc(nodes * sizeof(*gls->variance));
+  gls->rows = malloc(nodes * (p + 1) * sizeof(*gls->rows));
+  gls->y = malloc(n * sizeof(*gls->y));
+  gls->design = malloc(n * p * sizeof(*gls->design));
+  gls->r = malloc(p * p * sizeof(*gls->r));
+  gls->qty = malloc(p * sizeof(*gls->qty));
+  if (!gls->depth || !gls->variance || !gls->rows || !gls->y || !gls->design ||
+      !gls->r || !gls->qty) return CRPX_ERROR_ALLOCATION;
+  const crpx_node_id *preorder = crpx_tree_workspace_preorder(gls->index.workspace);
+  for (size_t i = 0; i < nodes; ++i) {
     crpx_node_id node = preorder[i];
-    if (node != index.root) depth[node] = depth[crpx_tree_parent(tree, node)] + index.length[node];
-    if (!isfinite(depth[node])) { status = CRPX_ERROR_OVERFLOW; goto done; }
-    if (crpx_tree_first_child(tree, node) == CRPX_NODE_NONE) {
-      first_tip[node] = tip_count;
-      if (complete[node]) tips[tip_count++] = node;
-      after_tip[node] = tip_count;
-    }
+    if (node == gls->index.root) continue;
+    gls->depth[node] = gls->depth[crpx_tree_parent(tree, node)] + gls->index.length[node];
+    if (!isfinite(gls->depth[node])) return CRPX_ERROR_OVERFLOW;
   }
-  for (size_t i = 0; i < n; ++i) {
-    crpx_node_id a = tips[i];
-    y[i] = response[a];
-    design[i * p] = 1.0;
-    for (size_t j = 1; j < p; ++j) {
-      double value = predictors[(size_t)a * columns + j - 1];
-      if (!isfinite(value)) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
-      design[i * p + j] = value;
-    }
-    covariance[i * n + i] = depth[a];
-  }
-  /* Leaf intervals are contiguous in preorder. Fill each off-diagonal pair once
-   * at its LCA, including trees with long unary paths, in O(nodes + tips^2). */
-  const crpx_node_id *postorder = crpx_tree_workspace_postorder(index.workspace);
-  for (size_t position = 0; position < index.nodes; ++position) {
-    crpx_node_id node = postorder[position], child = crpx_tree_first_child(tree, node);
-    if (child == CRPX_NODE_NONE) continue;
-    first_tip[node] = first_tip[child];
-    size_t seen = after_tip[child];
-    for (child = crpx_tree_next_sibling(tree, child); child != CRPX_NODE_NONE;
+
+  /* Capped descendant counts identify whether the complete cases share any
+   * positive-length path. With no shared path the off-diagonals are all zero. */
+  const crpx_node_id *postorder = crpx_tree_workspace_postorder(gls->index.workspace);
+  for (size_t i = 0; i < nodes; ++i) {
+    crpx_node_id node = postorder[i];
+    for (crpx_node_id child = crpx_tree_first_child(tree, node); child != CRPX_NODE_NONE;
          child = crpx_tree_next_sibling(tree, child)) {
-      for (size_t i = first_tip[node]; i < seen; ++i)
-        for (size_t j = first_tip[child]; j < after_tip[child]; ++j)
-          covariance[i * n + j] = covariance[j * n + i] = depth[node];
-      seen = after_tip[child];
+      unsigned count = gls->observed[node] + gls->observed[child];
+      gls->observed[node] = count > 2 ? 2 : (unsigned char)count;
     }
-    after_tip[node] = seen;
+    if (node != gls->index.root && gls->observed[node] == 2) gls->shared_history = true;
   }
+  return CRPX_OK;
+}
+
+/* Under Pagel's transform, scale Brownian edge variances by lambda and give
+ * each observed tip the independent remaining variance (1-lambda)*depth.
+ * This is a representation of the covariance, not a model of measured error. */
+static crpx_status gls_whiten(gls_workspace *gls, double lambda, double *logdet)
+{
+  size_t p = gls->p, width = p + 1, rows = 0;
+  const crpx_node_id *postorder = crpx_tree_workspace_postorder(gls->index.workspace);
+  *logdet = 0.0;
+  for (size_t i = 0; i < gls->index.nodes; ++i) {
+    crpx_node_id node = postorder[i];
+    if (!gls->observed[node]) continue;
+    double *current = gls->rows + node * width;
+    crpx_node_id child = crpx_tree_first_child(gls->tree, node);
+    double v;
+    if (child == CRPX_NODE_NONE) {
+      current[0] = gls->response[node];
+      current[1] = 1.0;
+      for (size_t j = 1; j < p; ++j) current[j + 1] = gls->predictors[node * (p - 1) + j - 1];
+      v = (1.0 - lambda) * gls->depth[node];
+    } else {
+      while (!gls->observed[child]) child = crpx_tree_next_sibling(gls->tree, child);
+      v = gls->variance[child];
+      memcpy(current, gls->rows + child * width, width * sizeof(double));
+      for (child = crpx_tree_next_sibling(gls->tree, child); child != CRPX_NODE_NONE;
+           child = crpx_tree_next_sibling(gls->tree, child)) {
+        if (!gls->observed[child]) continue;
+        const double *other = gls->rows + child * width;
+        double u = gls->variance[child];
+        if (!(v > 0.0) || !(u > 0.0) || !isfinite(v) || !isfinite(u))
+          return CRPX_ERROR_OVERFLOW;
+        double larger = fmax(v, u), smaller = fmin(v, u), ratio = smaller / larger;
+        double sd = sqrt(larger) * sqrt(1.0 + ratio);
+        *logdet += log(larger) + log1p(ratio);
+
+        /* The difference and the inverse-variance average are independent.
+         * The unstandardised pair transform has unit absolute determinant,
+         * so the observed covariance determinant accumulates v+u here. */
+        double fraction = ratio / (1.0 + ratio);
+        for (size_t j = 0; j < width; ++j) {
+          double delta = current[j] - other[j];
+          double standardised = isfinite(delta) ? delta / sd : current[j] / sd - other[j] / sd;
+          if (j == 0) gls->y[rows] = standardised;
+          else gls->design[rows * p + j - 1] = standardised;
+          if (isfinite(delta))
+            current[j] = v <= u ? current[j] - fraction * delta : other[j] + fraction * delta;
+          else
+            current[j] = v <= u ? (1.0 - fraction) * current[j] + fraction * other[j]
+                                : fraction * current[j] + (1.0 - fraction) * other[j];
+        }
+        ++rows;
+        v = smaller / (1.0 + ratio);
+      }
+    }
+    gls->variance[node] = v + lambda * gls->index.length[node];
+  }
+
+  /* Unlike PIC, GLS includes the final row. The residual process has a fixed
+   * zero root and the intercept is a column in X, so this is an observation
+   * of the remaining Gaussian average, with variance v. */
+  crpx_node_id root = gls->index.root;
+  double v = gls->variance[root];
+  if (rows != gls->n - 1 || !(v > 0.0) || !isfinite(v)) return CRPX_ERROR_OVERFLOW;
+  *logdet += log(v);
+  double sd = sqrt(v);
+  const double *root_row = gls->rows + root * width;
+  gls->y[rows] = root_row[0] / sd;
+  for (size_t j = 0; j < p; ++j) gls->design[rows * p + j] = root_row[j + 1] / sd;
+  return CRPX_OK;
+}
+
+static crpx_status gls_eval(gls_workspace *gls, double lambda, bt_pgls_result *result)
+{
+  size_t n = gls->n, p = gls->p;
+  double *design = gls->design, *y = gls->y, *r = gls->r, *qty = gls->qty;
   double logdet;
-  status = cholesky(covariance, n, &logdet);
-  if (status != CRPX_OK) goto done;
-  /* Whiten y and X by forward substitution with the Brownian Cholesky factor. */
-  for (size_t i = 0; i < n; ++i) {
-    for (size_t k = 0; k < i; ++k) {
-      y[i] -= covariance[i * n + k] * y[k];
-      for (size_t j = 0; j < p; ++j) design[i * p + j] -= covariance[i * n + k] * design[k * p + j];
-    }
-    y[i] /= covariance[i * n + i];
-    for (size_t j = 0; j < p; ++j) design[i * p + j] /= covariance[i * n + i];
-  }
-  /* Twice-reorthogonalised QR avoids solving the squared-condition-number
-   * normal equations. Full rank is checked relative to each input column. */
+  crpx_status status = gls_whiten(gls, lambda, &logdet);
+  if (status != CRPX_OK) return status;
+  memset(r, 0, p * p * sizeof(*r));
+  memset(qty, 0, p * sizeof(*qty));
+
+  /* Twice-reorthogonalised QR avoids squaring the condition number via
+   * normal equations. Check numerical rank relative to each input column. */
   for (size_t j = 0; j < p; ++j) {
     double original_norm = 0.0;
     for (size_t i = 0; i < n; ++i) original_norm = hypot(original_norm, design[i * p + j]);
@@ -382,32 +420,39 @@ crpx_status bt_pgls(const crpx_tree *tree, const double *response, const double 
     }
     double norm = 0.0;
     for (size_t i = 0; i < n; ++i) norm = hypot(norm, design[i * p + j]);
-    if (!isfinite(norm) || !isfinite(original_norm)) { status = CRPX_ERROR_OVERFLOW; goto done; }
-    if (!(norm > DBL_EPSILON * (double)n * original_norm)) {
-      status = CRPX_ERROR_INVALID_ARGUMENT; goto done;
-    }
+    if (!isfinite(norm) || !isfinite(original_norm)) return CRPX_ERROR_OVERFLOW;
+    if (!(norm > DBL_EPSILON * (double)n * original_norm)) return CRPX_ERROR_INVALID_ARGUMENT;
     r[j * p + j] = norm;
     for (size_t i = 0; i < n; ++i) {
       design[i * p + j] /= norm;
       qty[j] += design[i * p + j] * y[i];
     }
   }
-  for (size_t j = p; j-- > 0;) {
-    double value = qty[j];
-    for (size_t k = j + 1; k < p; ++k) value -= r[j * p + k] * result->coefficients[k];
-    result->coefficients[j] = value / r[j * p + j];
-    if (!isfinite(result->coefficients[j])) { status = CRPX_ERROR_OVERFLOW; goto done; }
-  }
+
   double sse = 0.0;
   for (size_t i = 0; i < n; ++i) {
     double residual = y[i];
     for (size_t j = 0; j < p; ++j) residual -= design[i * p + j] * qty[j];
     sse += residual * residual;
   }
-  if (!isfinite(sse)) { status = CRPX_ERROR_OVERFLOW; goto done; }
-  result->sigma2 = sse / (double)n;
-  if (!(result->sigma2 > 0.0)) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
-  result->log_likelihood = -0.5 * ((double)n * (BT_LOG_2PI + log(result->sigma2) + 1.0) + logdet);
+  if (!isfinite(sse)) return CRPX_ERROR_OVERFLOW;
+  double sigma2 = sse / (double)n;
+  if (!(sigma2 > 0.0)) return CRPX_ERROR_INVALID_ARGUMENT;
+  result->sigma2 = sigma2;
+  result->log_likelihood = -0.5 * ((double)n * (BT_LOG_2PI + log(sigma2) + 1.0) + logdet);
+  if (!isfinite(result->log_likelihood)) return CRPX_ERROR_OVERFLOW;
+
+  /* Optimisation only needs the profile likelihood. Invert R by triangular
+   * solves for the final fit, using the squared row norms of R^-1 for the
+   * diagonal of (R^T R)^-1. */
+  if (!result->coefficients) return CRPX_OK;
+  for (size_t j = p; j-- > 0;) {
+    double value = qty[j];
+    for (size_t k = j + 1; k < p; ++k) value -= r[j * p + k] * result->coefficients[k];
+    result->coefficients[j] = value / r[j * p + j];
+    if (!isfinite(result->coefficients[j])) return CRPX_ERROR_OVERFLOW;
+  }
+  double *work = qty;
   for (size_t column = 0; column < p; ++column) {
     for (size_t j = 0; j < p; ++j) work[j] = j == column ? 1.0 : 0.0;
     for (size_t j = p; j-- > 0;) {
@@ -418,15 +463,194 @@ crpx_status bt_pgls(const crpx_tree *tree, const double *response, const double 
   }
   for (size_t j = 0; j < p; ++j) {
     result->standard_errors[j] = sqrt(result->standard_errors[j] * sse / (double)(n - p));
-    if (!isfinite(result->standard_errors[j])) { status = CRPX_ERROR_OVERFLOW; goto done; }
+    if (!isfinite(result->standard_errors[j])) return CRPX_ERROR_OVERFLOW;
   }
-  if (!isfinite(result->log_likelihood)) { status = CRPX_ERROR_OVERFLOW; goto done; }
+  return CRPX_OK;
+}
+
+static crpx_status gls_profile(gls_workspace *gls, double x, double *ll)
+{
+  bt_pgls_result profile = {0};
+  crpx_status status = gls_eval(gls, x, &profile);
+  *ll = profile.log_likelihood;
+  return status;
+}
+
+static crpx_status gls_estimate_lambda(gls_workspace *gls, double *lambda, unsigned *flags)
+{
+  if (!gls->shared_history) {
+    *lambda = 0.0;
+    *flags |= BT_FIT_NONIDENTIFIABLE;
+    return CRPX_OK;
+  }
+  enum { GRID = 24 };
+  double values[GRID + 1], best = -INFINITY, worst = INFINITY;
+  for (size_t i = 0; i <= GRID; ++i) {
+    double x = (double)i / GRID;
+    crpx_status status = gls_profile(gls, x, &values[i]);
+    if (status != CRPX_OK) return status;
+    if (values[i] > best) { best = values[i]; *lambda = x; }
+    worst = fmin(worst, values[i]);
+  }
+  if (best - worst <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(best))) {
+    *lambda = 0.0;
+    *flags |= BT_FIT_NONIDENTIFIABLE;
+    return CRPX_OK;
+  }
+  /* Refine each local maximum on the grid. Include both end points since the
+   * ML estimate often occurs exactly on a boundary. */
+  static const double golden = 0.6180339887498948482;
+  for (size_t i = 0; i <= GRID; ++i) {
+    if ((i && values[i - 1] > values[i]) || (i < GRID && values[i + 1] > values[i])) continue;
+    if ((i && values[i - 1] == values[i]) && (i < GRID && values[i + 1] == values[i])) continue;
+    double a = i ? (double)(i - 1) / GRID : 0.0;
+    double b = i < GRID ? (double)(i + 1) / GRID : 1.0;
+    double c = b - golden * (b - a), d = a + golden * (b - a), fc, fd;
+    crpx_status status = gls_profile(gls, c, &fc);
+    if (status == CRPX_OK) status = gls_profile(gls, d, &fd);
+    if (status != CRPX_OK) return status;
+    while (b - a > 1.0e-7) {
+      if (fc > best) { best = fc; *lambda = c; }
+      if (fd > best) { best = fd; *lambda = d; }
+      if (fc > fd) {
+        b = d; d = c; fd = fc; c = b - golden * (b - a);
+        status = gls_profile(gls, c, &fc);
+      } else {
+        a = c; c = d; fc = fd; d = a + golden * (b - a);
+        status = gls_profile(gls, d, &fd);
+      }
+      if (status != CRPX_OK) return status;
+    }
+    if (fc > best) { best = fc; *lambda = c; }
+    if (fd > best) { best = fd; *lambda = d; }
+  }
+  if (*lambda == 0.0 || *lambda == 1.0) *flags |= BT_FIT_BOUNDARY;
+  return CRPX_OK;
+}
+
+static crpx_status gls_fit(gls_workspace *gls, double lambda, bt_pgls_result *result)
+{
+  result->tips = gls->n;
+  result->parameters = gls->p;
+  result->coefficients = calloc(gls->p, sizeof(*result->coefficients));
+  result->standard_errors = calloc(gls->p, sizeof(*result->standard_errors));
+  if (!result->coefficients || !result->standard_errors) return CRPX_ERROR_ALLOCATION;
+  return gls_eval(gls, lambda, result);
+}
+
+crpx_status bt_pgls(const crpx_tree *tree, const double *response, const double *predictors,
+                   size_t columns, bt_pgls_result **out)
+{
+  if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
+  *out = NULL;
+  gls_workspace gls = {0};
+  crpx_status status = gls_prepare(&gls, tree, response, predictors, columns);
+  if (status == CRPX_OK) {
+    bt_pgls_result *result = calloc(1, sizeof(*result));
+    status = result ? gls_fit(&gls, 1.0, result) : CRPX_ERROR_ALLOCATION;
+    if (status == CRPX_OK) *out = result;
+    else bt_pgls_free(result);
+  }
+  gls_clear(&gls);
+  return status;
+}
+
+/* Modified Lentz evaluation of the incomplete beta continued fraction.
+ * Student's two-sided tail uses I_{nu/(nu+t^2)}(nu/2, 1/2). */
+static double beta_fraction(double a, double b, double x)
+{
+  const double floor = DBL_MIN / DBL_EPSILON;
+  double c = 1.0, d = 1.0 - (a + b) * x / (a + 1.0);
+  if (fabs(d) < floor) d = copysign(floor, d);
+  d = 1.0 / d;
+  double f = d;
+  for (int m = 1; m <= 10000; ++m) {
+    double k = 2.0 * m;
+    double even = m * (b - m) * x / ((a + k - 1.0) * (a + k));
+    double odd = -(a + m) * (a + b + m) * x / ((a + k) * (a + k + 1.0));
+    d = 1.0 + even * d; c = 1.0 + even / c;
+    if (fabs(d) < floor) d = copysign(floor, d);
+    if (fabs(c) < floor) c = copysign(floor, c);
+    d = 1.0 / d;
+    f *= d * c;
+    d = 1.0 + odd * d; c = 1.0 + odd / c;
+    if (fabs(d) < floor) d = copysign(floor, d);
+    if (fabs(c) < floor) c = copysign(floor, c);
+    d = 1.0 / d;
+    double step = d * c;
+    f *= step;
+    if (fabs(step - 1.0) <= 8.0 * DBL_EPSILON) return f;
+  }
+  return NAN;
+}
+
+static double student_two_sided(double t, size_t df)
+{
+  if (t == 0.0) return 1.0;
+  if (isinf(t)) return 0.0;
+  if (isnan(t)) return NAN;
+  double a = 0.5 * (double)df, b = 0.5;
+  double z = fabs(t) / sqrt((double)df);
+  double x, y;
+  if (z <= 1.0) {
+    double z2 = z * z;
+    y = z2 / (1.0 + z2); x = 1.0 - y;
+  } else {
+    double reciprocal = 1.0 / z, z2 = reciprocal * reciprocal;
+    x = z2 / (1.0 + z2); y = 1.0 - x;
+  }
+  if (y == 0.0) return 1.0;
+  double ratio = a < 10000.0 ? crpx_lgammafn(a + b, NULL) - crpx_lgammafn(a, NULL)
+                             : 0.5 * log(a) - 0.125 / a;
+  double logx = x == 0.0 ? -2.0 * log(z) : x < 0.5 ? log(x) : log1p(-y);
+  double kernel = ratio - crpx_lgammafn(b, NULL) + a * logx + b * (y < 0.5 ? log(y) : log1p(-x));
+  bool complement = y < (b + 1.0) / (a + b + 2.0);
+  double fraction = complement ? beta_fraction(b, a, y) : beta_fraction(a, b, x);
+  if (!(fraction > 0.0) || !isfinite(fraction)) return NAN;
+  double tail = kernel + log(fraction) - log(complement ? b : a);
+  return complement ? fmax(0.0, -expm1(tail)) : fmin(1.0, exp(tail));
+}
+
+void bt_lambda_free(bt_lambda_result *result)
+{
+  if (!result) return;
+  free(result->fit.coefficients); free(result->fit.standard_errors);
+  free(result->t_scores); free(result->coefficient_p_values);
+  free(result);
+}
+
+crpx_status bt_pgls_lambda(const crpx_tree *tree, const double *response, const double *predictors,
+                          size_t columns, double lambda, bt_lambda_result **out)
+{
+  if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
+  *out = NULL;
+  if (!isnan(lambda) && !(lambda >= 0.0 && lambda <= 1.0)) return CRPX_ERROR_INVALID_ARGUMENT;
+  gls_workspace gls = {0};
+  bt_lambda_result *result = NULL;
+  crpx_status status = gls_prepare(&gls, tree, response, predictors, columns);
+  if (status != CRPX_OK) goto done;
+  result = calloc(1, sizeof(*result));
+  if (!result) { status = CRPX_ERROR_ALLOCATION; goto done; }
+  if (isnan(lambda)) {
+    status = gls_estimate_lambda(&gls, &lambda, &result->flags);
+    if (status != CRPX_OK) goto done;
+  }
+  result->lambda = lambda;
+  status = gls_fit(&gls, lambda, &result->fit);
+  if (status != CRPX_OK) goto done;
+  result->t_scores = malloc(gls.p * sizeof(*result->t_scores));
+  result->coefficient_p_values = malloc(gls.p * sizeof(*result->coefficient_p_values));
+  if (!result->t_scores || !result->coefficient_p_values) { status = CRPX_ERROR_ALLOCATION; goto done; }
+  for (size_t j = 0; j < gls.p; ++j) {
+    double t = result->fit.coefficients[j] / result->fit.standard_errors[j];
+    /* These tests use the original residual degrees of freedom and condition
+     * on the fitted or fixed lambda, as in standard GLS coefficient summaries. */
+    result->t_scores[j] = t;
+    result->coefficient_p_values[j] = student_two_sided(t, gls.n - gls.p);
+  }
   *out = result; result = NULL;
-  status = CRPX_OK;
 done:
-  free(depth); free(first_tip); free(after_tip); free(tips);
-  free(complete);
-  free(covariance); free(design); free(y); free(r); free(qty); free(work);
-  bt_pgls_free(result); tree_clear(&index);
+  bt_lambda_free(result);
+  gls_clear(&gls);
   return status;
 }

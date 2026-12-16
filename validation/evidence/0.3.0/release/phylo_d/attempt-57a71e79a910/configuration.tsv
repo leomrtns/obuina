@@ -1,0 +1,9 @@
+key	value
+obuina_version	0.3.0
+obuina_git_head	cf3a682fadcedbdd0fc7a89649b5897bf742096f
+curupixa_git_head	a1adfc4258fe9c6bc771464934db9d2ef6d5d397
+build_configuration	Release
+system	Linux x86_64
+compiler	GNU 14.2.0
+cmake	4.5.1
+sanitise	OFF

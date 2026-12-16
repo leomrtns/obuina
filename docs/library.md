@@ -1,0 +1,105 @@
+# Using the dynamic C library
+[Method catalogue](index.md) · [Public header](../include/obuina.h)
+
+The C interface uses the same request lifecycle for all methods. The [common API example](../examples/common_api.c) runs a Gaussian comparison and Fritz and Purvis's D through one context. A context retains a snapshot of the tree and its Curupixa node IDs. A request supplies one method and its inputs. Set method-specific fields after calling `bt_request_init` with `sizeof(request)`. For Gaussian shape parameters or Pagel's λ, `NAN` requests estimation and a valid finite value fixes the parameter. The caller can free the original tree after creating the context if no further label-to-ID lookup is needed. Keep both the request arrays and the context alive through a call. The result owns its data and can be inspected independently of the request. The specialised `bt_*` functions remain available for existing callers.
+## Build and link
+Build from Obuina's project directory with a C17 compiler, CMake 3.16 or newer and Curupixa source. Replace `../curupixa` with the checkout you use.
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
+  -DBT_CURUPIXA_SOURCE_DIR=../curupixa
+cmake --build build -j 4
+cmake --install build --prefix "$PWD/stage"
+```
+Curupixa is built into the Obuina shared library. The default installation needs neither R nor Python. Python 3 is used only for the optional standard-library binding, examples and Python tests. On Linux, the installation above provides `stage/lib/libobuina.so`, `stage/include/obuina.h`, the Curupixa tree declarations and a CMake package. Link an external CMake consumer with:
+```cmake
+find_package(obuina CONFIG REQUIRED)
+add_executable(compare-traits compare-traits.c)
+target_link_libraries(compare-traits PRIVATE obuina::obuina)
+```
+Configure the consumer with `-DCMAKE_PREFIX_PATH=/absolute/path/to/obuina/stage`. Alternatively, save the program below as `compare-traits.c` and link it directly on Linux. Run the commands from the Obuina project directory:
+```sh
+cc -std=c17 -Wall -Wextra -Wpedantic -I stage/include -I stage/include/curupixa \
+  compare-traits.c -L stage/lib -Wl,-rpath,"$PWD/stage/lib" -lobuina -o compare-traits
+./compare-traits
+```
+## Prepare one trait and compare candidate models
+This eight-taxon teaching example has unequal tip depths. The fitted response is the same for every request. When copying observations from a table, map taxon names to the Curupixa IDs of the matching terminal nodes. The positions below are filled by label to make that mapping explicit.
+```c
+#include <obuina.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main(void)
+{
+  const char *newick = "(((A:1,B:2):1,(C:2,D:3):1):1,((E:1,F:2):2,(G:3,H:2):1):1);";
+  const char *labels = "ABCDEFGH";
+  const double observed[] = {6.7, 5.7, 3.3, 4.1, 3.2, 1.7, 2.8, 3.6};
+  const bt_method methods[] = {
+    BT_METHOD_BROWNIAN, BT_METHOD_OU, BT_METHOD_EARLY_BURST, BT_METHOD_EHD
+  };
+  crpx_tree *tree = NULL;
+  bt_context *context = NULL;
+  bt_result *result = NULL;
+  double *values = NULL;
+  bt_request requests[4];
+  bt_comparison_entry comparison[4];
+  crpx_status status = crpx_tree_from_newick(newick, &tree, NULL);
+  if (status != CRPX_OK) goto done;
+  status = bt_context_create(tree, &context);
+  if (status != CRPX_OK) goto done;
+
+  size_t count = bt_context_node_count(context);
+  values = malloc(count * sizeof(*values));
+  if (!values) { status = CRPX_ERROR_ALLOCATION; goto done; }
+  for (size_t i = 0; i < count; ++i) {
+    crpx_node_id node = (crpx_node_id)i;
+    const char *label = crpx_tree_label(tree, node);
+    const char *index = label && *label && label[1] == '\0' ? strchr(labels, *label) : NULL;
+    values[i] = index && crpx_tree_first_child(tree, node) == CRPX_NODE_NONE
+      ? observed[index - labels] : NAN;
+  }
+  for (size_t i = 0; i < 4; ++i) {
+    status = bt_request_init(&requests[i], sizeof(requests[i]), methods[i]);
+    if (status != CRPX_OK) goto done;
+    requests[i].values = values;
+    requests[i].value_count = count;
+  }
+  status = bt_compare(context, requests, 4, comparison);
+  if (status != CRPX_OK) goto done;
+  puts("method\ttips\tk\tlog-likelihood\tAIC\tAICc");
+  for (size_t i = 0; i < 4; ++i) {
+    const bt_comparison_entry *row = &comparison[i];
+    printf("%s\t%zu\t%zu\t%.6f\t%.6f\t%.6f\n", bt_method_name(row->method),
+      row->tips, row->parameters, row->log_likelihood, row->aic, row->aicc);
+  }
+
+  status = bt_run(context, &requests[1], &result);
+  if (status == CRPX_OK) {
+    const bt_gaussian_result *fit = bt_result_data(result, BT_METHOD_OU);
+    printf("OU alpha: %.6g, fit flags: %u\n", fit->alpha, fit->flags);
+  }
+done:
+  if (status != CRPX_OK) fprintf(stderr, "%s\n", bt_status_string(status));
+  bt_result_free(result);
+  bt_context_free(context);
+  crpx_tree_free(tree);
+  free(values);
+  return status == CRPX_OK ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+```
+`bt_compare` fits all candidates again on the supplied context. The comparison entries report the observed tip count, parameter count, log likelihood and information criteria. AICc is `NAN` when the sample is too small for the correction. The separate `bt_run` call demonstrates access to fitted parameters and ancestral arrays. The borrowed payload must not be freed separately. A generated tree is a special case: `bt_result_take_tree` transfers ownership to the caller, which then uses `crpx_tree_free`.
+
+For PGLS, `predictor_count` is the width of a node-major design matrix without the intercept. For categorical methods, a node-major vector of `size_t` states is paired with `state_count` and an explicit alphabet size. Some methods take no tree. Their request can be sent to `bt_run` with a null context. The [catalogue](index.md#method-catalogue) gives the right payload type for each method, including methods whose outputs are contrasts, state sets or simulated scores.
+## Calling from Python and adding methods
+`Tree.analyse` maps labelled observations to node IDs and passes them to the common C interface. It copies returned values before freeing the native result. Install or locate the shared library first. To use a particular installation, export `OBUINA_LIBRARY` with its absolute library path and make the corresponding `obuina.py` importable.
+```python
+from obuina import Tree, methods
+
+print(methods())
+with Tree("((A:1,B:2):1,C:2);") as tree:
+    fit = tree.analyse("brownian", {"A": 1.0, "B": 3.0, "C": 4.0})
+    print(fit["root_mean"])
+```
+A C extension should introduce a new stable method ID when the requested operation changes, place shared inputs in the request and use typed fields for model-specific options. Register a result and its destructor together. Append method IDs rather than renumbering published ones. Tests should exercise the common request path, verify its input and result ownership, and check limiting cases against existing methods when two models coincide. Ensure the method catalogue records the new inputs and supports comparisons only for compatible likelihoods.

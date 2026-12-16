@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "obuina.h"
 #include <errno.h>
+#include <inttypes.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,16 +12,24 @@ typedef struct { char *text; char ***row; size_t rows, columns; } table;
 typedef struct { const char *name; size_t row; } named_row;
 typedef struct {
   const char *command, *tree, *data, *trait, *predictor, *prefix, *traits;
-  size_t states;
-  double rate;
-  bool fit_rate, ordered, midpoint, extend, allow_missing;
+  const char *models, *regimes;
+  size_t states, simulations;
+  uint64_t seed;
+  double rate, lambda;
+  bt_method method;
+  bt_gaussian_options gaussian;
+  bt_shiva_options shiva;
+  bool fit_rate, ordered, midpoint, extend, allow_missing, keep_samples, seed_set;
+  bool compare, prepare;
 } options;
 
 static void usage(FILE *stream)
 {
   fputs("obuina " BT_VERSION " — ASR and comparative methods for labelled traits\n"
     "Usage: obuina COMMAND [OPTIONS]\n"
-    "Commands: inspect, prepare, upgma, brownian, discrete, parsimony, pic, pgls\n"
+    "Commands: methods, inspect, prepare, midpoint, extend-tips, upgma, compare,\n"
+    "  brownian, morley-bm, ou, early-burst, ehd, regime-ou,\n"
+    "  discrete, parsimony, pic, pgls, pgls-lambda, signal-d, shiva\n"
     "  --tree FILE       Newick tree (required except upgma)\n"
     "  --data FILE       Tab-separated metadata, header includes taxon\n"
     "  --trait COLUMN    Trait column (default: value)\n"
@@ -32,6 +41,19 @@ static void usage(FILE *stream)
     "  --rate NUMBER     Equal-rates diffusion multiplier (default: 1)\n"
     "  --fit-rate        Fit the equal-rates CTMC multiplier within fixed bounds\n"
     "  --ordered         Ordered parsimony; requires --states\n"
+    "  --models C1,C2    Compare Gaussian models on the same observations\n"
+    "  --lambda NUMBER   Fix Pagel's lambda in [0,1] (otherwise fit it)\n"
+    "  --alpha NUMBER    Fix OU attraction strength\n"
+    "  --decay NUMBER    Fix the early-burst or EHD diffusion decay\n"
+    "  --root-state N    Fix the Gaussian ancestral state\n"
+    "  --optimum N       Fix the OU optimum\n"
+    "  --stationary-root Use the stationary root distribution for OU\n"
+    "  --regimes FILE    Per-edge TSV of node_id, optimum and relative rate\n"
+    "  --simulations N   Replicates per D reference (fallback: 1000, logged)\n"
+    "  --seed N          Unsigned D simulation seed (default: 0)\n"
+    "  --keep-samples    Write .simulations.tsv for D; requires --prefix\n"
+    "  --optimum-penalty N, --variance-penalty N, --max-iterations N\n"
+    "                    Set ShiVa penalties or optimiser iteration budget\n"
     "  --midpoint        Explicitly midpoint-root before mapping tip metadata\n"
     "  --extend-tips     Explicitly extend terminal edges to equal tip depths\n"
     "  --prefix PATH     Write .nodes.tsv/.summary.tsv/.tree.nwk and method tables\n"
@@ -53,13 +75,21 @@ static int number(const char *text, double *out)
   return 1;
 }
 
-static int integer(const char *text, size_t *out)
+static int unsigned_number(const char *text, uint64_t *out)
 {
   char *end;
-  if (!*text || *text == '-' || *text == '+') return 0;
+  if (*text < '0' || *text > '9') return 0;
   errno = 0;
   unsigned long long value = strtoull(text, &end, 10);
-  if (*end || errno || value > SIZE_MAX) return 0;
+  if (*end || errno || value > UINT64_MAX) return 0;
+  *out = (uint64_t)value;
+  return 1;
+}
+
+static int integer(const char *text, size_t *out)
+{
+  uint64_t value;
+  if (!unsigned_number(text, &value) || value > SIZE_MAX) return 0;
   *out = (size_t)value;
   return 1;
 }
@@ -201,7 +231,7 @@ static int output_close(FILE *stream, FILE *fallback)
   return fclose(stream) == 0;
 }
 
-static int write_tree(const crpx_tree *tree, const char *prefix, bool only)
+static int write_tree(const crpx_tree *tree, const char *prefix)
 {
   char *newick = NULL;
   if (crpx_tree_to_newick(tree, &newick) != CRPX_OK) return 0;
@@ -209,11 +239,10 @@ static int write_tree(const crpx_tree *tree, const char *prefix, bool only)
   int ok = stream && fprintf(stream, "%s\n", newick) > 0;
   crpx_tree_string_free(newick);
   if (stream) ok = output_close(stream, stdout) && ok;
-  (void)only;
   return ok;
 }
 
-static int write_nodes(const crpx_tree *tree, const options *opt, const bt_brownian_result *brownian,
+static int write_nodes(const crpx_tree *tree, const options *opt, const double *means, const double *variances,
                         const bt_discrete_result *discrete, const bt_parsimony_result *parsimony,
                         char *const *labels, size_t states, const unsigned char *observed,
                         const unsigned char *used)
@@ -239,7 +268,7 @@ static int write_nodes(const crpx_tree *tree, const options *opt, const bt_brown
     fputc('\t', stream);
     if (tip && used) fprintf(stream, "%d", used[i] != 0);
     fputc('\t', stream);
-    if (brownian) fprintf(stream, "%.17g\t%.17g\t\t", brownian->mean[i], brownian->variance[i]);
+    if (means) fprintf(stream, "%.17g\t%.17g\t\t", means[i], variances[i]);
     else if (discrete) {
       size_t best = 0;
       for (size_t s = 1; s < states; ++s)
@@ -259,56 +288,647 @@ static int write_nodes(const crpx_tree *tree, const options *opt, const bt_brown
   return output_close(stream, stdout) && ok;
 }
 
-static int run_cli(int argc, char **argv);
-static int run_batch(int argc, char **argv, const options *opt)
+static bool gaussian_method(bt_method method)
+{ return method >= BT_METHOD_MORLEY_BM && method <= BT_METHOD_REGIME_OU; }
+
+static bool regression_method(bt_method method)
+{ return method == BT_METHOD_PGLS || method == BT_METHOD_PGLS_LAMBDA; }
+
+static bool cli_method(bt_method method)
 {
-  if (!opt->prefix || !strcmp(opt->command, "inspect") || !strcmp(opt->command, "prepare") ||
-      !strcmp(opt->command, "upgma")) {
-    fprintf(stderr, "--traits requires an analysis command and --prefix\n"); return 2;
+  return method == BT_METHOD_INSPECT || method == BT_METHOD_MIDPOINT || method == BT_METHOD_EXTEND_TIPS ||
+    method == BT_METHOD_UPGMA || method == BT_METHOD_BROWNIAN || gaussian_method(method) ||
+    regression_method(method) || method == BT_METHOD_PIC || method == BT_METHOD_DISCRETE ||
+    method == BT_METHOD_PARSIMONY || method == BT_METHOD_SIGNAL_D || method == BT_METHOD_SHIVA;
+}
+
+static bool accepts_alpha(bt_method method)
+{ return method == BT_METHOD_OU || method == BT_METHOD_REGIME_OU || method == BT_METHOD_EHD || method == BT_METHOD_SHIVA; }
+
+static bool accepts_decay(bt_method method)
+{ return method == BT_METHOD_EARLY_BURST || method == BT_METHOD_EHD; }
+
+static bool has_method(const bt_method *models, size_t count, bool (*predicate)(bt_method))
+{
+  for (size_t i = 0; i < count; ++i) if (predicate(models[i])) return true;
+  return false;
+}
+
+static bool includes_model(const bt_method *models, size_t count, bt_method method)
+{
+  for (size_t i = 0; i < count; ++i) if (models[i] == method) return true;
+  return false;
+}
+
+static void request_options(bt_request *request, bt_method method, const options *opt,
+                            const double *edge_optimum, const double *edge_rate)
+{
+  (void)bt_request_init(request, sizeof(*request), method);
+  request->rate = opt->rate;
+  request->fit_rate = opt->fit_rate;
+  request->ordered = opt->ordered;
+  request->lambda = opt->lambda;
+  request->simulations = opt->simulations;
+  request->seed = opt->seed;
+  request->keep_samples = opt->keep_samples;
+  request->shiva = opt->shiva;
+  if (gaussian_method(method)) request->gaussian.root = opt->gaussian.root;
+  if (accepts_alpha(method) && method != BT_METHOD_SHIVA) {
+    request->gaussian.alpha = opt->gaussian.alpha;
+    request->gaussian.optimum = opt->gaussian.optimum;
+    request->gaussian.stationary_root = opt->gaussian.stationary_root && method != BT_METHOD_EHD;
   }
-  column_list list;
-  if (!list_parse(opt->traits, &list)) return 2;
-  char **arguments = calloc((size_t)argc + 1, sizeof(*arguments));
-  size_t capacity = strlen(opt->prefix) + 40;
-  char *prefix = malloc(capacity);
-  FILE *manifest = NULL;
-  int result = 0;
-  if (!arguments || !prefix) { result = 1; goto done; }
-  manifest = output_open(opt->prefix, ".traits.tsv", stderr);
-  if (!manifest) { result = 1; goto done; }
-  fputs("trait\tprefix\tstatus\n", manifest);
-  for (size_t j = 0; j < list.count; ++j) {
-    snprintf(prefix, capacity, "%s.trait%zu", opt->prefix, j + 1);
-    for (int i = 0; i < argc; ++i) arguments[i] = argv[i];
-    for (int i = 2; i + 1 < argc; ++i) {
-      if (!strcmp(arguments[i], "--traits")) { arguments[i] = "--trait"; arguments[++i] = list.items[j]; }
-      else if (!strcmp(arguments[i], "--prefix")) arguments[++i] = prefix;
+  if (accepts_decay(method)) request->gaussian.decay = opt->gaussian.decay;
+  if (method == BT_METHOD_REGIME_OU) {
+    request->gaussian.edge_optimum = edge_optimum;
+    request->gaussian.edge_rate = edge_rate;
+  }
+}
+
+typedef struct {
+  table data;
+  crpx_tree *tree;
+  bt_context *context;
+  bt_tree_info info;
+  size_t *tip_rows, *predictor_columns;
+  column_list predictor_names;
+  double added, *edge_optimum, *edge_rate;
+} cli_inputs;
+
+static void inputs_free(cli_inputs *input)
+{
+  bt_context_free(input->context);
+  crpx_tree_free(input->tree);
+  table_free(&input->data);
+  list_free(&input->predictor_names);
+  free(input->predictor_columns);
+  free(input->tip_rows);
+  free(input->edge_optimum);
+  free(input->edge_rate);
+}
+
+/* Call the same dispatcher for tree preparation and analysis. Take the new
+ * tree only after success, keeping its child IDs for later metadata mapping. */
+static crpx_status transform_tree(crpx_tree **tree, bt_method method, double *added)
+{
+  bt_context *context = NULL;
+  bt_result *result = NULL;
+  bt_request request;
+  (void)bt_request_init(&request, sizeof(request), method);
+  crpx_status status = bt_context_create(*tree, &context);
+  if (status == CRPX_OK) status = bt_run(context, &request, &result);
+  if (status == CRPX_OK) {
+    crpx_tree *replacement = bt_result_take_tree(result, added);
+    crpx_tree_free(*tree);
+    *tree = replacement;
+  }
+  bt_result_free(result);
+  bt_context_free(context);
+  return status;
+}
+
+static crpx_status infer_tree(cli_inputs *input, const options *opt, size_t taxon_column)
+{
+  size_t trait = column(&input->data, opt->trait), taxa = input->data.rows - 1;
+  size_t columns = input->predictor_names.count + 1;
+  if (trait == SIZE_MAX) return CRPX_ERROR_INVALID_ARGUMENT;
+  if (columns > SIZE_MAX / taxa / sizeof(double)) return CRPX_ERROR_OVERFLOW;
+  const char **names = calloc(taxa, sizeof(*names));
+  double *features = malloc(taxa * columns * sizeof(*features));
+  bt_result *result = NULL;
+  crpx_status status = CRPX_ERROR_ALLOCATION;
+  if (!names || !features) goto done;
+  for (size_t i = 0; i < taxa; ++i) {
+    char **row = input->data.row[i + 1];
+    names[i] = row[taxon_column];
+    bool valid = number(row[trait], &features[i * columns]);
+    for (size_t j = 1; j < columns; ++j)
+      valid = number(row[input->predictor_columns[j - 1]], &features[i * columns + j]) && valid;
+    if (!valid) {
+      fprintf(stderr, "UPGMA metadata must be finite numbers\n");
+      status = CRPX_ERROR_INVALID_ARGUMENT; goto done;
     }
-    int status = run_cli(argc, arguments);
-    fprintf(manifest, "%s\t%s\t%s\n", list.items[j], prefix, status ? "error" : "ok");
-    if (status) result = 1;
   }
-  if (ferror(manifest)) result = 1;
-done:
-  if (manifest && !output_close(manifest, stderr)) result = 1;
-  free(arguments); free(prefix); list_free(&list);
+  bt_request request;
+  (void)bt_request_init(&request, sizeof(request), BT_METHOD_UPGMA);
+  request.names = names;
+  request.names_count = taxa;
+  request.values = features;
+  request.value_count = taxa * columns;
+  request.columns = columns;
+  status = bt_run(NULL, &request, &result);
+  if (status == CRPX_OK) input->tree = bt_result_take_tree(result, NULL);
+ done:
+  bt_result_free(result);
+  free(features);
+  free(names);
+  return status;
+}
+
+static crpx_status load_regimes(cli_inputs *input, const char *path)
+{
+  table regimes = {0};
+  size_t n = input->info.nodes;
+  crpx_status status = CRPX_ERROR_INVALID_ARGUMENT;
+  if (!table_read(path, &regimes)) goto done;
+  size_t id = column(&regimes, "node_id"), optimum = column(&regimes, "optimum"), rate = column(&regimes, "rate");
+  if (id == SIZE_MAX || optimum == SIZE_MAX || rate == SIZE_MAX) goto done;
+  if (regimes.rows != n) {
+    fprintf(stderr, "Regime TSV must give exactly one row per nonroot child node\n"); goto done;
+  }
+  if (n > SIZE_MAX / sizeof(double)) { status = CRPX_ERROR_OVERFLOW; goto done; }
+  input->edge_optimum = malloc(n * sizeof(*input->edge_optimum));
+  input->edge_rate = calloc(n, sizeof(*input->edge_rate));
+  if (!input->edge_optimum || !input->edge_rate) { status = CRPX_ERROR_ALLOCATION; goto done; }
+  for (size_t row = 1; row < regimes.rows; ++row) {
+    size_t child;
+    double relative_rate, value;
+    if (!integer(regimes.row[row][id], &child) || child >= n || child == crpx_tree_root(input->tree) ||
+        input->edge_rate[child] != 0 || !number(regimes.row[row][optimum], &value) ||
+        !number(regimes.row[row][rate], &relative_rate) || relative_rate <= 0) {
+      fprintf(stderr, "Regime TSV row %zu needs a distinct child ID, finite optimum and positive rate\n", row + 1);
+      goto done;
+    }
+    input->edge_optimum[child] = value;
+    input->edge_rate[child] = relative_rate;
+  }
+  input->edge_optimum[crpx_tree_root(input->tree)] = 0;
+  status = CRPX_OK;
+ done:
+  table_free(&regimes);
+  return status;
+}
+
+/* Shared by all traits in a batch. Parse and validate the metadata and the
+ * tree once, then retain the row index for each tip of the prepared tree. */
+static crpx_status inputs_load(cli_inputs *input, const options *opt, bool fit)
+{
+  size_t taxon = SIZE_MAX, taxa = 0;
+  named_row *rows = NULL;
+  unsigned char *matched = NULL;
+  bt_result *inspection = NULL;
+  crpx_status status = CRPX_ERROR_INVALID_ARGUMENT;
+  if (opt->data) {
+    if (!table_read(opt->data, &input->data)) goto done;
+    taxon = column(&input->data, "taxon");
+    if (taxon == SIZE_MAX) goto done;
+    taxa = input->data.rows - 1;
+    if (opt->predictor) {
+      if (!list_parse(opt->predictor, &input->predictor_names)) goto done;
+      input->predictor_columns = calloc(input->predictor_names.count, sizeof(*input->predictor_columns));
+      if (!input->predictor_columns) { status = CRPX_ERROR_ALLOCATION; goto done; }
+      for (size_t j = 0; j < input->predictor_names.count; ++j) {
+        input->predictor_columns[j] = column(&input->data, input->predictor_names.items[j]);
+        if (input->predictor_columns[j] == SIZE_MAX) goto done;
+      }
+    }
+    rows = calloc(taxa, sizeof(*rows));
+    if (!rows) { status = CRPX_ERROR_ALLOCATION; goto done; }
+    for (size_t i = 0; i < taxa; ++i) {
+      const char *name = input->data.row[i + 1][taxon];
+      if (!*name) { fprintf(stderr, "Empty metadata taxon\n"); goto done; }
+      rows[i] = (named_row){ name, i + 1 };
+    }
+    qsort(rows, taxa, sizeof(*rows), compare_rows);
+    for (size_t i = 1; i < taxa; ++i) if (!strcmp(rows[i - 1].name, rows[i].name)) {
+      fprintf(stderr, "Duplicate metadata taxon: %s\n", rows[i].name); goto done;
+    }
+  }
+
+  if (opt->method == BT_METHOD_UPGMA) status = infer_tree(input, opt, taxon);
+  else {
+    char *text = read_text(opt->tree);
+    if (!text) { status = CRPX_ERROR_IO; goto done; }
+    size_t offset = 0;
+    status = crpx_tree_from_newick(text, &input->tree, &offset);
+    free(text);
+    if (status != CRPX_OK) fprintf(stderr, "Newick error at byte %zu\n", offset);
+  }
+  if (status != CRPX_OK) goto done;
+  if (opt->midpoint) status = transform_tree(&input->tree, BT_METHOD_MIDPOINT, NULL);
+  if (status == CRPX_OK && opt->extend) status = transform_tree(&input->tree, BT_METHOD_EXTEND_TIPS, &input->added);
+  if (status != CRPX_OK) goto done;
+  status = bt_context_create(input->tree, &input->context);
+  if (status != CRPX_OK) goto done;
+
+  bt_request request;
+  (void)bt_request_init(&request, sizeof(request), BT_METHOD_INSPECT);
+  status = bt_run(input->context, &request, &inspection);
+  if (status == CRPX_OK) input->info = *(const bt_tree_info *)bt_result_data(inspection, BT_METHOD_INSPECT);
+  else if (opt->method == BT_METHOD_PARSIMONY &&
+           (status == CRPX_ERROR_NOT_FOUND || status == CRPX_ERROR_INVALID_ARGUMENT)) {
+    /* Parsimony ignores edge lengths, but the fit still needs a valid topology. */
+    status = crpx_tree_validate(input->tree);
+    input->info = (bt_tree_info){ crpx_tree_node_count(input->tree), crpx_tree_leaf_count(input->tree),
+      NAN, NAN, false };
+  }
+  if (status != CRPX_OK) goto done;
+  for (size_t i = 0; i < input->info.nodes; ++i) {
+    const char *label = crpx_tree_label(input->tree, (crpx_node_id)i);
+    if (label && strpbrk(label, "\t\r\n")) {
+      fprintf(stderr, "TSV output requires labels without tabs or newlines\n");
+      status = CRPX_ERROR_INVALID_ARGUMENT; goto done;
+    }
+  }
+  if (opt->regimes) {
+    status = load_regimes(input, opt->regimes);
+    if (status != CRPX_OK) goto done;
+  }
+  if (!fit) goto done;
+  if (!opt->allow_missing && taxa != input->info.tips) {
+    fprintf(stderr, "Metadata and tree need exactly the same taxa; use --missing estimate for omitted tips\n");
+    status = CRPX_ERROR_INVALID_ARGUMENT; goto done;
+  }
+
+  matched = calloc(input->data.rows, 1);
+  input->tip_rows = calloc(input->info.nodes, sizeof(*input->tip_rows));
+  if (!input->tip_rows || !matched) { status = CRPX_ERROR_ALLOCATION; goto done; }
+  status = CRPX_ERROR_INVALID_ARGUMENT;
+  for (size_t i = 0; i < input->info.nodes; ++i) {
+    crpx_node_id node = (crpx_node_id)i;
+    if (crpx_tree_first_child(input->tree, node) != CRPX_NODE_NONE) continue;
+    const char *name = crpx_tree_label(input->tree, node);
+    if (!name || !*name) { fprintf(stderr, "Named tree tips required\n"); goto done; }
+    named_row key = { name, 0 };
+    const named_row *entry = bsearch(&key, rows, taxa, sizeof(*rows), compare_rows);
+    if (!entry) {
+      if (opt->allow_missing) continue;
+      fprintf(stderr, "Missing metadata taxon: %s\n", name); goto done;
+    }
+    if (matched[entry->row]) { fprintf(stderr, "Duplicate tree tip: %s\n", name); goto done; }
+    input->tip_rows[i] = entry->row;
+    matched[entry->row] = 1;
+  }
+  for (size_t row = 1; row <= taxa; ++row) if (!matched[row]) {
+    fprintf(stderr, "Metadata taxon absent from tree: %s\n", input->data.row[row][taxon]); goto done;
+  }
+  status = CRPX_OK;
+ done:
+  bt_result_free(inspection);
+  free(matched);
+  free(rows);
+  return status;
+}
+
+typedef struct {
+  double *values, *predictors;
+  size_t *states;
+  char **labels;
+  size_t alphabet, allocated_labels, observed_tips, used_tips;
+  unsigned char *observed, *used;
+} cli_trait;
+
+static void trait_free(cli_trait *trait)
+{
+  free(trait->values); free(trait->predictors); free(trait->states);
+  free(trait->observed); free(trait->used);
+  for (size_t i = 0; i < trait->allocated_labels; ++i) free(trait->labels[i]);
+  free(trait->labels);
+}
+
+static crpx_status build_alphabet(const cli_inputs *input, const options *opt, size_t column_id, cli_trait *trait)
+{
+  if (opt->states) {
+    trait->alphabet = opt->states;
+    trait->labels = calloc(trait->alphabet, sizeof(*trait->labels));
+    if (!trait->labels) return CRPX_ERROR_ALLOCATION;
+    for (size_t s = 0; s < trait->alphabet; ++s) {
+      trait->labels[s] = malloc(32);
+      if (!trait->labels[s]) return CRPX_ERROR_ALLOCATION;
+      ++trait->allocated_labels;
+      snprintf(trait->labels[s], 32, "%zu", s);
+    }
+  } else {
+    trait->labels = calloc(input->data.rows - 1, sizeof(*trait->labels));
+    if (!trait->labels) return CRPX_ERROR_ALLOCATION;
+    size_t observed = 0;
+    for (size_t row = 1; row < input->data.rows; ++row) {
+      char *value = input->data.row[row][column_id];
+      if (!unknown(value)) trait->labels[observed++] = value;
+    }
+    qsort(trait->labels, observed, sizeof(*trait->labels), compare_strings);
+    for (size_t s = 0; s < observed; ++s)
+      if (!trait->alphabet || strcmp(trait->labels[trait->alphabet - 1], trait->labels[s]))
+        trait->labels[trait->alphabet++] = trait->labels[s];
+  }
+  if (!trait->alphabet || (opt->method == BT_METHOD_DISCRETE && trait->alphabet < 2)) {
+    fprintf(stderr, "Need observed classes (>=2 for CTMC), or explicit integer --states K\n");
+    return CRPX_ERROR_INVALID_ARGUMENT;
+  }
+  return CRPX_OK;
+}
+
+static crpx_status trait_load(const cli_inputs *input, const options *opt, cli_trait *trait)
+{
+  size_t column_id = column(&input->data, opt->trait), n = input->info.nodes, width = input->predictor_names.count;
+  if (column_id == SIZE_MAX) return CRPX_ERROR_INVALID_ARGUMENT;
+  bool labelled = opt->method == BT_METHOD_DISCRETE || opt->method == BT_METHOD_PARSIMONY;
+  bool signal = opt->method == BT_METHOD_SIGNAL_D;
+  bool binary_or_labelled = signal || labelled;
+  if (labelled) {
+    crpx_status status = build_alphabet(input, opt, column_id, trait);
+    if (status != CRPX_OK) return status;
+  }
+  trait->observed = calloc(n, 1);
+  trait->used = calloc(n, 1);
+  if (width > SIZE_MAX / n / sizeof(double) || n > SIZE_MAX / sizeof(double) || n > SIZE_MAX / sizeof(size_t))
+    return CRPX_ERROR_OVERFLOW;
+  if (binary_or_labelled) trait->states = malloc(n * sizeof(*trait->states));
+  else trait->values = malloc(n * sizeof(*trait->values));
+  if (width) trait->predictors = malloc(n * width * sizeof(*trait->predictors));
+  if (!trait->observed || !trait->used || (binary_or_labelled ? !trait->states : !trait->values) ||
+      (width && !trait->predictors)) return CRPX_ERROR_ALLOCATION;
+  for (size_t i = 0; i < n; ++i) {
+    if (binary_or_labelled) trait->states[i] = SIZE_MAX;
+    else trait->values[i] = NAN;
+    for (size_t j = 0; j < width; ++j) trait->predictors[i * width + j] = NAN;
+    size_t row = input->tip_rows[i];
+    if (!row) continue;
+    char *value = input->data.row[row][column_id];
+    const char *taxon = crpx_tree_label(input->tree, (crpx_node_id)i);
+    if (binary_or_labelled) {
+      if (unknown(value) && !signal) continue;
+      if (signal || opt->states) {
+        size_t count = signal ? 2 : trait->alphabet;
+        if (!integer(value, &trait->states[i]) || trait->states[i] >= count) {
+          fprintf(stderr, "State for %s must be in 0..%zu\n", taxon, count - 1);
+          return CRPX_ERROR_INVALID_ARGUMENT;
+        }
+      } else {
+        char **item = bsearch(&value, trait->labels, trait->alphabet, sizeof(*trait->labels), compare_strings);
+        if (!item) return CRPX_ERROR_INVALID_ARGUMENT;
+        trait->states[i] = (size_t)(item - trait->labels);
+      }
+      trait->observed[i] = 1;
+    } else {
+      if (number(value, &trait->values[i])) trait->observed[i] = 1;
+      else if (!unknown(value) || !opt->allow_missing) {
+        fprintf(stderr, "Finite continuous observation required for %s; use --missing estimate for unknowns\n", taxon);
+        return CRPX_ERROR_INVALID_ARGUMENT;
+      }
+    }
+    trait->used[i] = trait->observed[i];
+    for (size_t j = 0; j < width; ++j) {
+      const char *x = input->data.row[row][input->predictor_columns[j]];
+      if (unknown(x) && opt->allow_missing) trait->used[i] = 0;
+      else if (!number(x, &trait->predictors[i * width + j])) {
+        fprintf(stderr, "Finite predictor required for %s; use --missing estimate for unknowns\n", taxon);
+        return CRPX_ERROR_INVALID_ARGUMENT;
+      }
+    }
+    /* Comparisons use the same complete cases even when a candidate has no predictors. */
+    if (opt->compare && !trait->used[i]) trait->values[i] = NAN;
+    trait->observed_tips += trait->observed[i];
+    trait->used_tips += trait->used[i];
+  }
+  return CRPX_OK;
+}
+
+static bool close_output(FILE *stream, FILE *fallback)
+{
+  bool ok = !ferror(stream);
+  return output_close(stream, fallback) && ok;
+}
+
+static FILE *write_summary(const cli_inputs *input, const options *opt, const cli_trait *trait)
+{
+  FILE *stream = output_open(opt->prefix, ".summary.tsv", stderr);
+  if (!stream) return NULL;
+  const bt_tree_info *info = &input->info;
+  fprintf(stream, "metric\tvalue\nversion\t%s\nmethod\t%s\nnodes\t%zu\ntips\t%zu\nultrametric\t%s\n"
+    "minimum_tip_depth\t%.17g\nmaximum_tip_depth\t%.17g\nmidpoint_requested\t%d\nterminal_extension\t%.17g\n",
+    bt_version(), opt->command, info->nodes, info->tips,
+    isfinite(info->maximum_tip_depth) ? (info->ultrametric ? "1" : "0") : "NA",
+    info->minimum_tip_depth, info->maximum_tip_depth, opt->midpoint, input->added);
+  if (trait) {
+    fprintf(stream, "trait\t%s\nmissing_policy\t%s\nobserved_tips\t%zu\nmissing_tips\t%zu\nused_tips\t%zu\n",
+      opt->trait, opt->allow_missing ? "estimate" : "error", trait->observed_tips,
+      info->tips - trait->observed_tips, trait->used_tips);
+    for (size_t s = 0; s < trait->alphabet; ++s) fprintf(stream, "state_%zu\t%s\n", s, trait->labels[s]);
+  }
+  return stream;
+}
+
+static bool write_pic(const bt_pic_result *fit, const options *opt)
+{
+  FILE *stream = output_open(opt->prefix, ".contrasts.tsv", stdout);
+  if (!stream) return false;
+  fputs("node_id\tstandardised_contrast\tcontrast_variance\n", stream);
+  for (size_t i = 0; i < fit->count; ++i)
+    fprintf(stream, "%u\t%.17g\t%.17g\n", fit->node[i], fit->contrast[i], fit->variance[i]);
+  return close_output(stream, stdout);
+}
+
+static bool write_coefficients(const bt_pgls_result *fit, const bt_lambda_result *lambda,
+                               const column_list *names, const options *opt)
+{
+  FILE *stream = output_open(opt->prefix, ".coefficients.tsv", stdout);
+  if (!stream) return false;
+  fputs("parameter\tcoefficient\tstandard_error", stream);
+  if (lambda) fputs("\tt_score\tp_value", stream);
+  fputc('\n', stream);
+  for (size_t j = 0; j < fit->parameters; ++j) {
+    fprintf(stream, "%s\t%.17g\t%.17g", j ? names->items[j - 1] : "intercept",
+      fit->coefficients[j], fit->standard_errors[j]);
+    if (lambda) fprintf(stream, "\t%.17g\t%.17g", lambda->t_scores[j], lambda->coefficient_p_values[j]);
+    fputc('\n', stream);
+  }
+  return close_output(stream, stdout);
+}
+
+static bool write_samples(const bt_signal_result *fit, const options *opt)
+{
+  FILE *stream = output_open(opt->prefix, ".simulations.tsv", stdout);
+  if (!stream) return false;
+  fputs("replicate\trandom_score\tbrownian_score\n", stream);
+  for (size_t i = 0; i < fit->simulations; ++i)
+    fprintf(stream, "%zu\t%.17g\t%.17g\n", i + 1, fit->random_scores[i], fit->brownian_scores[i]);
+  return close_output(stream, stdout);
+}
+
+static bool write_shifts(const bt_shiva_result *fit, const crpx_tree *tree, const options *opt)
+{
+  FILE *stream = output_open(opt->prefix, ".shifts.tsv", stdout);
+  if (!stream) return false;
+  fputs("node_id\toptimum_shift\tvariance_shift\tedge_optimum\tedge_variance\n", stream);
+  for (size_t i = 0; i < fit->nodes; ++i) if (i != crpx_tree_root(tree))
+    fprintf(stream, "%zu\t%.17g\t%.17g\t%.17g\t%.17g\n", i, fit->optimum_shift[i],
+      fit->variance_shift[i], fit->edge_optimum[i], fit->edge_variance[i]);
+  return close_output(stream, stdout);
+}
+
+static bool write_fit(const cli_inputs *input, const options *opt, const cli_trait *trait, const bt_result *result)
+{
+  bt_method method = opt->method;
+  const void *fit = bt_result_data(result, method);
+  const bt_brownian_result *bm = method == BT_METHOD_BROWNIAN ? fit : NULL;
+  const bt_gaussian_result *gaussian = gaussian_method(method) ? fit : NULL;
+  const bt_discrete_result *disc = method == BT_METHOD_DISCRETE ? fit : NULL;
+  const bt_parsimony_result *pars = method == BT_METHOD_PARSIMONY ? fit : NULL;
+  const bt_pic_result *pic = method == BT_METHOD_PIC ? fit : NULL;
+  const bt_lambda_result *lambda = method == BT_METHOD_PGLS_LAMBDA ? fit : NULL;
+  const bt_pgls_result *gls = method == BT_METHOD_PGLS ? fit : lambda ? &lambda->fit : NULL;
+  const bt_signal_result *signal = method == BT_METHOD_SIGNAL_D ? fit : NULL;
+  const bt_shiva_result *shiva = method == BT_METHOD_SHIVA ? fit : NULL;
+  const double *means = bm ? bm->mean : gaussian ? gaussian->mean : NULL;
+  const double *variance = bm ? bm->variance : gaussian ? gaussian->variance : NULL;
+  if (!write_nodes(input->tree, opt, means, variance, disc, pars, trait->labels,
+                   trait->alphabet, trait->observed, trait->used)) return false;
+  if (opt->prefix && !write_tree(input->tree, opt->prefix)) return false;
+
+  FILE *summary = write_summary(input, opt, trait);
+  if (!summary) return false;
+  if (bm) fprintf(summary, "root_mean\t%.17g\nsigma2_ml\t%.17g\nlog_likelihood\t%.17g\n",
+                  bm->root_mean, bm->sigma2, bm->log_likelihood);
+  if (gaussian) fprintf(summary, "root_mean\t%.17g\noptimum\t%.17g\nalpha\t%.17g\ndecay\t%.17g\n"
+    "sigma2\t%.17g\nlikelihood_sigma2\t%.17g\nlog_likelihood\t%.17g\nparameters\t%zu\npeak_time\t%.17g\nflags\t%u\n",
+    gaussian->root, gaussian->optimum, gaussian->alpha, gaussian->decay, gaussian->sigma2,
+    gaussian->likelihood_sigma2, gaussian->log_likelihood, gaussian->parameters, gaussian->peak_time, gaussian->flags);
+  if (disc) fprintf(summary, "rate\t%.17g\nrate_fitted\t%d\nlog_likelihood\t%.17g\n",
+                    disc->rate, opt->fit_rate, disc->log_likelihood);
+  if (pars) fprintf(summary, "parsimony_score\t%.17g\nordered\t%d\n", pars->score, opt->ordered);
+  if (gls) fprintf(summary, "sigma2_ml\t%.17g\nlog_likelihood\t%.17g\n", gls->sigma2, gls->log_likelihood);
+  if (lambda) fprintf(summary, "lambda\t%.17g\nlambda_fitted\t%d\nflags\t%u\n",
+                      lambda->lambda, !!isnan(opt->lambda), lambda->flags);
+  if (pic) fprintf(summary, "contrasts\t%zu\n", pic->count);
+  if (signal) fprintf(summary, "d\t%.17g\nones\t%zu\nobserved_score\t%.17g\nmean_random\t%.17g\n"
+    "mean_brownian\t%.17g\nrandom_p_score\t%.17g\nbrownian_p_score\t%.17g\nsimulations\t%zu\nseed\t%" PRIu64 "\n",
+    signal->d, signal->ones, signal->observed, signal->mean_random, signal->mean_brownian,
+    signal->random_p_score, signal->brownian_p_score, signal->simulations, signal->seed);
+  if (shiva) fprintf(summary, "alpha\t%.17g\nroot_mean\t%.17g\nsigma2_ml\t%.17g\nlog_likelihood\t%.17g\n"
+    "bic\t%.17g\nparameters\t%zu\niterations\t%zu\noptimum_penalty\t%.17g\nvariance_penalty\t%.17g\nflags\t%u\n",
+    shiva->alpha, shiva->root_mean, shiva->sigma2, shiva->log_likelihood, shiva->bic, shiva->parameters,
+    shiva->iterations, shiva->optimum_penalty, shiva->variance_penalty, shiva->flags);
+  return close_output(summary, stderr) && (!pic || write_pic(pic, opt)) &&
+    (!gls || write_coefficients(gls, lambda, &input->predictor_names, opt)) &&
+    (!signal || !opt->keep_samples || write_samples(signal, opt)) && (!shiva || write_shifts(shiva, input->tree, opt));
+}
+
+static crpx_status compare_fits(const cli_inputs *input, const options *opt, const cli_trait *trait,
+                                const bt_method *models, size_t count)
+{
+  bt_request requests[BT_METHOD_COUNT];
+  bt_comparison_entry results[BT_METHOD_COUNT];
+  for (size_t i = 0; i < count; ++i) {
+    bt_request *request = &requests[i];
+    request_options(request, models[i], opt, input->edge_optimum, input->edge_rate);
+    request->values = trait->values;
+    request->value_count = input->info.nodes;
+    request->predictors = trait->predictors;
+    request->predictor_count = input->predictor_names.count;
+  }
+  crpx_status status = bt_compare(input->context, requests, count, results);
+  if (status != CRPX_OK) return status;
+  FILE *stream = output_open(opt->prefix, ".comparison.tsv", stdout);
+  if (!stream) return CRPX_ERROR_IO;
+  fputs("model\ttips\tparameters\tlog_likelihood\taic\taicc\tflags\n", stream);
+  for (size_t i = 0; i < count; ++i) {
+    const bt_comparison_entry *fit = &results[i];
+    fprintf(stream, "%s\t%zu\t%zu\t%.17g\t%.17g\t", bt_method_name(fit->method), fit->tips, fit->parameters,
+      fit->log_likelihood, fit->aic);
+    if (isnan(fit->aicc)) fputs("NA", stream);
+    else fprintf(stream, "%.17g", fit->aicc);
+    fprintf(stream, "\t%u\n", fit->flags);
+  }
+  if (!close_output(stream, stdout)) return CRPX_ERROR_IO;
+  if (opt->prefix && (!write_tree(input->tree, opt->prefix) ||
+      !write_nodes(input->tree, opt, NULL, NULL, NULL, NULL, NULL, 0, trait->observed, trait->used)))
+    return CRPX_ERROR_IO;
+  FILE *summary = write_summary(input, opt, trait);
+  return summary && close_output(summary, stderr) ? CRPX_OK : CRPX_ERROR_IO;
+}
+
+static crpx_status run_trait(const cli_inputs *input, const options *opt, const bt_method *models, size_t count)
+{
+  cli_trait trait = {0};
+  bt_result *result = NULL;
+  crpx_status status = trait_load(input, opt, &trait);
+  if (status != CRPX_OK) goto done;
+  if (opt->compare) status = compare_fits(input, opt, &trait, models, count);
+  else {
+    bt_request request;
+    request_options(&request, opt->method, opt, input->edge_optimum, input->edge_rate);
+    request.values = trait.values;
+    request.value_count = trait.values ? input->info.nodes : 0;
+    request.predictors = trait.predictors;
+    request.predictor_count = input->predictor_names.count;
+    request.states = trait.states;
+    request.state_count = trait.states ? input->info.nodes : 0;
+    request.alphabet = trait.alphabet;
+    status = bt_run(input->context, &request, &result);
+    if (status == CRPX_OK && !write_fit(input, opt, &trait, result)) status = CRPX_ERROR_IO;
+  }
+ done:
+  bt_result_free(result);
+  trait_free(&trait);
+  return status;
+}
+
+static void report(crpx_status status)
+{
+  if (status != CRPX_OK)
+    fprintf(stderr, "obuina: %s (see docs/methods.md for method restrictions)\n", crpx_status_string(status));
+}
+
+static int run_batch(const cli_inputs *input, const options *opt, const column_list *traits,
+                     const bt_method *models, size_t count)
+{
+  size_t length = strlen(opt->prefix);
+  if (length > SIZE_MAX - 40) return 1;
+  char *prefix = malloc(length + 40);
+  if (!prefix) return 1;
+  FILE *manifest = output_open(opt->prefix, ".traits.tsv", stderr);
+  if (!manifest) { free(prefix); return 1; }
+  fputs("trait\tprefix\tstatus\n", manifest);
+  options next = *opt;
+  next.prefix = prefix;
+  int result = 0;
+  for (size_t i = 0; i < traits->count; ++i) {
+    snprintf(prefix, length + 40, "%s.trait%zu", opt->prefix, i + 1);
+    next.trait = traits->items[i];
+    crpx_status status = run_trait(input, &next, models, count);
+    report(status);
+    fprintf(manifest, "%s\t%s\t%s\n", next.trait, prefix, status == CRPX_OK ? "ok" : "error");
+    if (status != CRPX_OK) result = 1;
+  }
+  if (!close_output(manifest, stderr)) result = 1;
+  free(prefix);
   return result;
 }
 
 static int run_cli(int argc, char **argv)
 {
-  options opt = {0};
-  bool explicit_trait = false;
-  opt.trait = "value"; opt.rate = 1;
+  options opt = { .trait = "value", .rate = 1, .lambda = NAN,
+    .gaussian = { .alpha = NAN, .decay = NAN, .root = NAN, .optimum = NAN },
+    .shiva = { .alpha = NAN, .optimum_penalty = NAN, .variance_penalty = NAN } };
   if (argc < 2 || !strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) { usage(stdout); return argc < 2 ? 2 : 0; }
   if (!strcmp(argv[1], "--version")) { puts(bt_version()); return 0; }
   opt.command = argv[1];
+  if (!strcmp(opt.command, "methods")) {
+    if (argc != 2) { usage(stderr); return 2; }
+    puts("method\tcli_command");
+    for (bt_method method = 0; method < BT_METHOD_COUNT; ++method) {
+      const char *name = bt_method_name(method);
+      if (name) printf("%s\t%s\n", name, cli_method(method) ? name : "library");
+    }
+    return 0;
+  }
+  opt.prepare = !strcmp(opt.command, "prepare");
+  opt.compare = !strcmp(opt.command, "compare");
+  opt.method = BT_METHOD_COUNT;
+  if (!opt.prepare && !opt.compare &&
+      (bt_method_lookup(opt.command, &opt.method) != CRPX_OK || !cli_method(opt.method))) {
+    fprintf(stderr, "Unknown CLI command: %s (see obuina methods)\n", opt.command); return 2;
+  }
+  bool explicit_trait = false;
   for (int i = 2; i < argc; ++i) {
     const char *arg = argv[i];
     if (!strcmp(arg, "--fit-rate")) opt.fit_rate = true;
     else if (!strcmp(arg, "--ordered")) opt.ordered = true;
     else if (!strcmp(arg, "--midpoint")) opt.midpoint = true;
     else if (!strcmp(arg, "--extend-tips")) opt.extend = true;
+    else if (!strcmp(arg, "--stationary-root")) opt.gaussian.stationary_root = true;
+    else if (!strcmp(arg, "--keep-samples")) opt.keep_samples = true;
     else if (!strcmp(arg, "--help")) { usage(stdout); return 0; }
     else {
       if (++i >= argc) { fprintf(stderr, "Missing value for %s\n", arg); return 2; }
@@ -319,277 +939,93 @@ static int run_cli(int argc, char **argv)
       else if (!strcmp(arg, "--traits")) opt.traits = value;
       else if (!strcmp(arg, "--predictor") || !strcmp(arg, "--predictors")) opt.predictor = value;
       else if (!strcmp(arg, "--prefix")) opt.prefix = value;
+      else if (!strcmp(arg, "--models")) opt.models = value;
+      else if (!strcmp(arg, "--regimes")) opt.regimes = value;
       else if (!strcmp(arg, "--missing") && !strcmp(value, "estimate")) opt.allow_missing = true;
       else if (!strcmp(arg, "--missing") && !strcmp(value, "error")) opt.allow_missing = false;
-      else if (!strcmp(arg, "--states") && integer(value, &opt.states) && opt.states >= 1) {}
+      else if (!strcmp(arg, "--states") && integer(value, &opt.states) && opt.states) {}
       else if (!strcmp(arg, "--rate") && number(value, &opt.rate) && opt.rate > 0) {}
+      else if (!strcmp(arg, "--lambda") && number(value, &opt.lambda) && opt.lambda >= 0 && opt.lambda <= 1) {}
+      else if (!strcmp(arg, "--alpha") && number(value, &opt.gaussian.alpha) && opt.gaussian.alpha >= 0)
+        opt.shiva.alpha = opt.gaussian.alpha;
+      else if (!strcmp(arg, "--decay") && number(value, &opt.gaussian.decay) && opt.gaussian.decay >= 0) {}
+      else if (!strcmp(arg, "--root-state") && number(value, &opt.gaussian.root)) {}
+      else if (!strcmp(arg, "--optimum") && number(value, &opt.gaussian.optimum)) {}
+      else if (!strcmp(arg, "--simulations") && integer(value, &opt.simulations) && opt.simulations) {}
+      else if (!strcmp(arg, "--seed") && unsigned_number(value, &opt.seed)) opt.seed_set = true;
+      else if (!strcmp(arg, "--optimum-penalty") && number(value, &opt.shiva.optimum_penalty) &&
+               opt.shiva.optimum_penalty >= 0) {}
+      else if (!strcmp(arg, "--variance-penalty") && number(value, &opt.shiva.variance_penalty) &&
+               opt.shiva.variance_penalty >= 0) {}
+      else if (!strcmp(arg, "--max-iterations") && integer(value, &opt.shiva.max_iterations) &&
+               opt.shiva.max_iterations) {}
       else { fprintf(stderr, "Invalid option or value: %s %s\n", arg, value); return 2; }
     }
   }
-  if (opt.traits && explicit_trait) {
-    fprintf(stderr, "Choose either --trait or --traits\n"); return 2;
+  if (opt.traits && explicit_trait) { fprintf(stderr, "Choose either --trait or --traits\n"); return 2; }
+  if (opt.method == BT_METHOD_MIDPOINT) opt.midpoint = true;
+  if (opt.method == BT_METHOD_EXTEND_TIPS) opt.extend = true;
+  bool infer = opt.method == BT_METHOD_UPGMA, inspect = opt.method == BT_METHOD_INSPECT;
+  bool tree_only = opt.prepare || opt.method == BT_METHOD_MIDPOINT || opt.method == BT_METHOD_EXTEND_TIPS || infer;
+  bool fit = !tree_only && !inspect;
+  bt_method models[BT_METHOD_COUNT] = { opt.method };
+  size_t model_count = 1;
+  if (opt.compare) {
+    column_list requested;
+    if (!list_parse(opt.models, &requested)) { usage(stderr); return 2; }
+    model_count = requested.count;
+    bool valid = model_count >= 2 && model_count <= BT_METHOD_COUNT;
+    for (size_t i = 0; valid && i < model_count; ++i) {
+      valid = bt_method_lookup(requested.items[i], &models[i]) == CRPX_OK &&
+        (models[i] == BT_METHOD_BROWNIAN || gaussian_method(models[i]) || regression_method(models[i]));
+    }
+    list_free(&requested);
+    if (!valid) { fprintf(stderr, "Use --models with at least two distinct Gaussian likelihood methods\n"); return 2; }
   }
-  if (opt.traits) return run_batch(argc, argv, &opt);
-  bool infer = !strcmp(opt.command, "upgma"), prep = !strcmp(opt.command, "prepare");
-  bool inspect = !strcmp(opt.command, "inspect"), bm = !strcmp(opt.command, "brownian");
-  bool disc = !strcmp(opt.command, "discrete"), pars = !strcmp(opt.command, "parsimony");
-  bool pic = !strcmp(opt.command, "pic"), gls = !strcmp(opt.command, "pgls");
-  if (!(infer || prep || inspect || bm || disc || pars || pic || gls) || (!infer && !opt.tree)
-      || (!(prep || inspect) && !opt.data) || (gls && !opt.predictor)
+  bool disc = opt.method == BT_METHOD_DISCRETE, pars = opt.method == BT_METHOD_PARSIMONY;
+  bool signal = opt.method == BT_METHOD_SIGNAL_D, shiva = opt.method == BT_METHOD_SHIVA;
+  bool has_regimes = includes_model(models, model_count, BT_METHOD_REGIME_OU);
+  bool has_ou = includes_model(models, model_count, BT_METHOD_OU) || has_regimes;
+  bool has_ehd = includes_model(models, model_count, BT_METHOD_EHD);
+  bool has_pgls = includes_model(models, model_count, BT_METHOD_PGLS);
+  bool has_lambda = includes_model(models, model_count, BT_METHOD_PGLS_LAMBDA);
+  if ((!infer && !opt.tree) || ((fit || infer) && !opt.data) || (opt.models && !opt.compare)
+      || (opt.traits && (!fit || !opt.prefix)) || (has_pgls && !opt.predictor)
+      || (opt.predictor && !(infer || has_pgls || has_lambda))
       || (opt.ordered && (!pars || !opt.states)) || (opt.fit_rate && !disc) || (disc && opt.states == 1)
-      || (opt.states && !(disc || pars)) || (opt.predictor && !(gls || infer))) {
+      || (opt.states && !(disc || pars)) || (isfinite(opt.lambda) && !has_lambda)
+      || (opt.keep_samples && !opt.prefix) || ((opt.simulations || opt.seed_set || opt.keep_samples) && !signal)
+      || (signal && opt.allow_missing)
+      || ((isfinite(opt.shiva.optimum_penalty) || isfinite(opt.shiva.variance_penalty) || opt.shiva.max_iterations) && !shiva)
+      || (opt.gaussian.stationary_root && !has_ou) || (isfinite(opt.gaussian.optimum) && !(has_ou || has_ehd))
+      || (isfinite(opt.gaussian.root) && !has_method(models, model_count, gaussian_method))
+      || (isfinite(opt.gaussian.alpha) && !has_method(models, model_count, accepts_alpha))
+      || (isfinite(opt.gaussian.decay) && !has_method(models, model_count, accepts_decay))
+      || (!!opt.regimes != has_regimes) || (opt.regimes && opt.midpoint)) {
     usage(stderr); return 2;
   }
-  crpx_tree *tree = NULL;
-  table data = {0};
-  double *values = NULL, *predictors = NULL, *metadata = NULL;
-  size_t *observations = NULL;
-  named_row *row_index = NULL;
-  unsigned char *matched = NULL;
-  unsigned char *observed_flags = NULL, *used_flags = NULL;
-  column_list predictor_names = {0};
-  size_t *predictor_columns = NULL;
-  size_t observed_tips = 0, used_tips = 0;
-  char **labels = NULL;
-  size_t states = 0, allocated_labels = 0;
-  bt_brownian_result *br = NULL;
-  bt_discrete_result *dr = NULL;
-  bt_parsimony_result *pr = NULL;
-  bt_pic_result *ir = NULL;
-  bt_pgls_result *gr = NULL;
-  crpx_status status = CRPX_OK;
+  column_list traits = {0};
+  if (opt.traits && !list_parse(opt.traits, &traits)) return 2;
+  cli_inputs input = {0};
+  crpx_status status = inputs_load(&input, &opt, fit);
   int result = 1;
-  double added = 0;
-  size_t taxon_col = SIZE_MAX, trait_col = SIZE_MAX;
-  if (opt.data) {
-    if (!table_read(opt.data, &data)) goto cleanup;
-    taxon_col = column(&data, "taxon"); trait_col = column(&data, opt.trait);
-    if (taxon_col == SIZE_MAX || trait_col == SIZE_MAX) goto cleanup;
-    if (opt.predictor) {
-      if (!list_parse(opt.predictor, &predictor_names)) goto cleanup;
-      predictor_columns = calloc(predictor_names.count, sizeof(*predictor_columns));
-      if (!predictor_columns) { status = CRPX_ERROR_ALLOCATION; goto cleanup; }
-      for (size_t j = 0; j < predictor_names.count; ++j) {
-        predictor_columns[j] = column(&data, predictor_names.items[j]);
-        if (predictor_columns[j] == SIZE_MAX) goto cleanup;
+  if (status == CRPX_OK) {
+    if (opt.traits) result = run_batch(&input, &opt, &traits, models, model_count);
+    else {
+      if (fit) status = run_trait(&input, &opt, models, model_count);
+      else if (!(tree_only ? write_tree(input.tree, opt.prefix) :
+                  write_nodes(input.tree, &opt, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL))) status = CRPX_ERROR_IO;
+      else {
+        if (inspect && opt.prefix && !write_tree(input.tree, opt.prefix)) status = CRPX_ERROR_IO;
+        FILE *summary = status == CRPX_OK ? write_summary(&input, &opt, NULL) : NULL;
+        if (!summary || !close_output(summary, stderr)) status = CRPX_ERROR_IO;
       }
-    }
-    row_index = calloc(data.rows - 1, sizeof(*row_index));
-    matched = calloc(data.rows, sizeof(*matched));
-    if (!row_index || !matched) { status = CRPX_ERROR_ALLOCATION; goto cleanup; }
-    for (size_t i = 1; i < data.rows; ++i) {
-      if (!*data.row[i][taxon_col]) { fprintf(stderr, "Empty metadata taxon\n"); goto cleanup; }
-      row_index[i - 1] = (named_row){ data.row[i][taxon_col], i };
-    }
-    qsort(row_index, data.rows - 1, sizeof(*row_index), compare_rows);
-    for (size_t i = 1; i < data.rows - 1; ++i)
-      if (!strcmp(row_index[i - 1].name, row_index[i].name)) {
-        fprintf(stderr, "Duplicate metadata taxon: %s\n", row_index[i].name); goto cleanup;
-      }
-  }
-  if (infer) {
-    size_t features = 1 + predictor_names.count, taxa = data.rows - 1;
-    if (features > SIZE_MAX / taxa / sizeof(double)) { status = CRPX_ERROR_OVERFLOW; goto cleanup; }
-    const char **names = calloc(taxa, sizeof(*names));
-    metadata = calloc(taxa, features * sizeof(*metadata));
-    if (!names || !metadata) { free(names); status = CRPX_ERROR_ALLOCATION; goto cleanup; }
-    for (size_t i = 0; i < taxa; ++i) {
-      names[i] = data.row[i + 1][taxon_col];
-      bool valid = number(data.row[i + 1][trait_col], &metadata[i * features]);
-      for (size_t j = 0; j < predictor_names.count; ++j)
-        valid = number(data.row[i + 1][predictor_columns[j]], &metadata[i * features + j + 1]) && valid;
-      if (!valid) {
-        fprintf(stderr, "UPGMA metadata must be finite numbers\n"); free(names); goto cleanup;
-      }
-    }
-    status = bt_tree_upgma(names, taxa, features, metadata, &tree);
-    free(names);
-  } else {
-    char *text = read_text(opt.tree);
-    if (!text) goto cleanup;
-    size_t offset = 0;
-    status = crpx_tree_from_newick(text, &tree, &offset);
-    free(text);
-    if (status != CRPX_OK) { fprintf(stderr, "Newick error at byte %zu\n", offset); goto cleanup; }
-  }
-  if (status != CRPX_OK) goto cleanup;
-  if (opt.midpoint) {
-    crpx_tree *next = NULL;
-    status = bt_tree_midpoint_root(tree, &next);
-    if (status != CRPX_OK) goto cleanup;
-    crpx_tree_free(tree); tree = next;
-  }
-  if (opt.extend) {
-    crpx_tree *next = NULL;
-    status = bt_tree_extend_tips(tree, &next, &added);
-    if (status != CRPX_OK) goto cleanup;
-    crpx_tree_free(tree); tree = next;
-  }
-  bt_tree_info info;
-  status = bt_tree_inspect(tree, 1e-9, &info);
-  if (pars && (status == CRPX_ERROR_NOT_FOUND || status == CRPX_ERROR_INVALID_ARGUMENT)) {
-    status = crpx_tree_validate(tree);
-    info = (bt_tree_info){ crpx_tree_node_count(tree), crpx_tree_leaf_count(tree), NAN, NAN, false };
-  }
-  if (status != CRPX_OK) goto cleanup;
-  for (size_t i = 0; i < info.nodes; ++i) {
-    const char *label = crpx_tree_label(tree, (crpx_node_id)i);
-    if (label && strpbrk(label, "\t\r\n")) {
-      fprintf(stderr, "TSV output requires labels without tabs or newlines\n"); goto cleanup;
+      if (status == CRPX_OK) result = 0;
     }
   }
-  if (prep || infer) {
-    if (!write_tree(tree, opt.prefix, true)) goto cleanup;
-  } else if (!(inspect)) {
-    values = calloc(info.nodes, sizeof(*values));
-    if (predictor_names.count > SIZE_MAX / info.nodes / sizeof(*predictors)) {
-      status = CRPX_ERROR_OVERFLOW; goto cleanup;
-    }
-    predictors = calloc(info.nodes, (predictor_names.count ? predictor_names.count : 1) * sizeof(*predictors));
-    observations = malloc(info.nodes * sizeof(*observations));
-    observed_flags = calloc(info.nodes, 1); used_flags = calloc(info.nodes, 1);
-    if (!values || !predictors || !observations || !observed_flags || !used_flags) {
-      status = CRPX_ERROR_ALLOCATION; goto cleanup;
-    }
-    if (!opt.allow_missing && data.rows - 1 != info.tips) {
-      fprintf(stderr, "Metadata and tree need exactly the same taxa; use --missing estimate for omitted tips\n");
-      goto cleanup;
-    }
-    for (size_t i = 0; i < info.nodes; ++i) {
-      observations[i] = SIZE_MAX; values[i] = NAN;
-      for (size_t j = 0; j < predictor_names.count; ++j) predictors[i * predictor_names.count + j] = NAN;
-    }
-    if (disc || pars) {
-      if (opt.states) {
-        states = opt.states;
-        labels = calloc(states, sizeof(*labels));
-        if (!labels) { status = CRPX_ERROR_ALLOCATION; goto cleanup; }
-        for (size_t s = 0; s < states; ++s) {
-          labels[s] = malloc(32);
-          if (!labels[s]) { status = CRPX_ERROR_ALLOCATION; goto cleanup; }
-          ++allocated_labels;
-          snprintf(labels[s], 32, "%zu", s);
-        }
-      } else {
-        labels = calloc(data.rows - 1, sizeof(*labels));
-        if (!labels) { status = CRPX_ERROR_ALLOCATION; goto cleanup; }
-        size_t observed = 0;
-        for (size_t r = 1; r < data.rows; ++r) {
-          char *value = data.row[r][trait_col];
-          if (unknown(value)) continue;
-          labels[observed++] = value;
-        }
-        qsort(labels, observed, sizeof(*labels), compare_strings);
-        for (size_t s = 0; s < observed; ++s)
-          if (!states || strcmp(labels[states - 1], labels[s])) labels[states++] = labels[s];
-        if (!states || (disc && states < 2)) {
-          fprintf(stderr, "Need observed classes (>=2 for CTMC), or explicit integer --states K\n"); goto cleanup;
-        }
-      }
-    }
-    for (size_t i = 0; i < info.nodes; ++i) {
-      if (crpx_tree_first_child(tree, (crpx_node_id)i) != CRPX_NODE_NONE) continue;
-      const char *name = crpx_tree_label(tree, (crpx_node_id)i);
-      if (!name || !*name) { fprintf(stderr, "Named tree tips required\n"); goto cleanup; }
-      named_row key = { name, 0 };
-      const named_row *entry = bsearch(&key, row_index, data.rows - 1, sizeof(*row_index), compare_rows);
-      if (!entry) {
-        if (opt.allow_missing) continue;
-        fprintf(stderr, "Missing metadata taxon: %s\n", name); goto cleanup;
-      }
-      size_t r = entry->row;
-      if (matched[r]) { fprintf(stderr, "Duplicate tree tip: %s\n", name); goto cleanup; }
-      matched[r] = 1;
-      const char *value = data.row[r][trait_col];
-      if (disc || pars) {
-        if (unknown(value)) continue;
-        if (opt.states) {
-          if (!integer(value, &observations[i]) || observations[i] >= states) {
-            fprintf(stderr, "State for %s must be in 0..%zu\n", name, states - 1); goto cleanup;
-          }
-        } else {
-          char *key_label = (char *)value;
-          char **entry_label = bsearch(&key_label, labels, states, sizeof(*labels), compare_strings);
-          if (!entry_label) { status = CRPX_ERROR_INVALID_ARGUMENT; goto cleanup; }
-          observations[i] = (size_t)(entry_label - labels);
-        }
-      } else if (unknown(value) && opt.allow_missing) {
-        values[i] = NAN;
-      } else if (!number(value, &values[i])) {
-        fprintf(stderr, "Finite continuous observation required for %s; use --missing estimate for unknowns\n", name);
-        goto cleanup;
-      }
-      observed_flags[i] = (disc || pars) ? observations[i] != SIZE_MAX : !isnan(values[i]);
-      used_flags[i] = observed_flags[i];
-      if (gls) for (size_t j = 0; j < predictor_names.count; ++j) {
-        const char *input = data.row[r][predictor_columns[j]];
-        if (unknown(input) && opt.allow_missing) used_flags[i] = 0;
-        else if (!number(input, &predictors[i * predictor_names.count + j])) {
-          fprintf(stderr, "Finite predictor required for %s\n", name); goto cleanup;
-        }
-      }
-      observed_tips += observed_flags[i]; used_tips += used_flags[i];
-    }
-    for (size_t r = 1; r < data.rows; ++r) if (!matched[r]) {
-      fprintf(stderr, "Metadata taxon absent from tree: %s\n", data.row[r][taxon_col]); goto cleanup;
-    }
-    if (bm) status = bt_brownian_fit(tree, values, &br);
-    else if (disc) status = bt_discrete_asr(tree, observations, states, opt.rate, opt.fit_rate, &dr);
-    else if (pars) status = bt_parsimony_asr(tree, observations, states, opt.ordered, &pr);
-    else if (pic) status = bt_pic(tree, values, &ir);
-    else if (gls) status = bt_pgls(tree, values, predictors, predictor_names.count, &gr);
-    if (status != CRPX_OK) goto cleanup;
-  }
-  if (!(prep || infer) && !write_nodes(tree, &opt, br, dr, pr, labels, states, observed_flags, used_flags))
-    goto cleanup;
-  if (opt.prefix && !(prep || infer) && !write_tree(tree, opt.prefix, false)) goto cleanup;
-  FILE *summary = output_open(opt.prefix, ".summary.tsv", stderr);
-  if (!summary) goto cleanup;
-  fprintf(summary, "metric\tvalue\nversion\t%s\nmethod\t%s\nnodes\t%zu\ntips\t%zu\nultrametric\t%s\n"
-    "minimum_tip_depth\t%.17g\nmaximum_tip_depth\t%.17g\nmidpoint_requested\t%d\nterminal_extension\t%.17g\n",
-    bt_version(), opt.command, info.nodes, info.tips,
-    isfinite(info.maximum_tip_depth) ? (info.ultrametric ? "1" : "0") : "NA",
-    info.minimum_tip_depth, info.maximum_tip_depth, opt.midpoint, added);
-  if (br) fprintf(summary, "root_mean\t%.17g\nsigma2_ml\t%.17g\nlog_likelihood\t%.17g\n", br->root_mean, br->sigma2, br->log_likelihood);
-  if (observed_flags) fprintf(summary, "trait\t%s\nmissing_policy\t%s\nobserved_tips\t%zu\nmissing_tips\t%zu\n"
-    "used_tips\t%zu\n", opt.trait, opt.allow_missing ? "estimate" : "error", observed_tips,
-    info.tips - observed_tips, used_tips);
-  if (dr) fprintf(summary, "rate\t%.17g\nrate_fitted\t%d\nlog_likelihood\t%.17g\n", dr->rate, opt.fit_rate, dr->log_likelihood);
-  if (pr) fprintf(summary, "parsimony_score\t%.17g\nordered\t%d\n", pr->score, opt.ordered);
-  if (gr) fprintf(summary, "sigma2_ml\t%.17g\nlog_likelihood\t%.17g\n", gr->sigma2, gr->log_likelihood);
-  if (ir) fprintf(summary, "contrasts\t%zu\n", ir->count);
-  for (size_t s = 0; s < states; ++s) fprintf(summary, "state_%zu\t%s\n", s, labels[s]);
-  int ok = !ferror(summary);
-  if (!output_close(summary, stderr) || !ok) goto cleanup;
-  if (ir) {
-    FILE *stream = output_open(opt.prefix, ".contrasts.tsv", stdout);
-    if (!stream) goto cleanup;
-    fputs("node_id\tstandardised_contrast\tcontrast_variance\n", stream);
-    for (size_t i = 0; i < ir->count; ++i)
-      fprintf(stream, "%u\t%.17g\t%.17g\n", ir->node[i], ir->contrast[i], ir->variance[i]);
-    ok = !ferror(stream);
-    if (!output_close(stream, stdout) || !ok) goto cleanup;
-  }
-  if (gr) {
-    FILE *stream = output_open(opt.prefix, ".coefficients.tsv", stdout);
-    if (!stream) goto cleanup;
-    fputs("parameter\tcoefficient\tstandard_error\n", stream);
-    for (size_t j = 0; j < gr->parameters; ++j)
-      fprintf(stream, "%s\t%.17g\t%.17g\n", j ? predictor_names.items[j - 1] : "intercept",
-        gr->coefficients[j], gr->standard_errors[j]);
-    ok = !ferror(stream);
-    if (!output_close(stream, stdout) || !ok) goto cleanup;
-  }
-  result = 0;
-cleanup:
-  if (status != CRPX_OK) fprintf(stderr, "obuina: %s (see docs/methods.md for method restrictions)\n", crpx_status_string(status));
-  bt_brownian_free(br); bt_discrete_free(dr); bt_parsimony_free(pr); bt_pic_free(ir); bt_pgls_free(gr);
-  crpx_tree_free(tree); table_free(&data);
-  free(values); free(predictors); free(observations); free(metadata);
-  free(row_index); free(matched);
-  free(observed_flags); free(used_flags); free(predictor_columns); list_free(&predictor_names);
-  for (size_t s = 0; s < allocated_labels; ++s) free(labels[s]);
-  free(labels);
+  report(status);
+  inputs_free(&input);
+  list_free(&traits);
   return result;
 }
 

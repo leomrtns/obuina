@@ -1,0 +1,13 @@
+case	check	actual	reference	difference	tolerance	passed
+anc-ml-synthetic	anc.ML convergence code	0	0	0	0	TRUE
+anc-ml-synthetic	joint ML diffusion variance	0.333714285714286	0.333714295081303	9.3670173839655e-09	1e-06	TRUE
+anc-ml-synthetic	root state	1.04285714285714	1.04285714285714	2.22044604925031e-16	1e-06	TRUE
+anc-ml-synthetic	maximum absolute error across ancestral states	4.44089209850063e-16	0	4.44089209850063e-16	1e-06	TRUE
+anc-ml-synthetic	reconstructed joint log likelihood	-10.8403679711081	-10.8403679711081	1.77635683940025e-15	1e-06	TRUE
+anc-ml-synthetic	marginal variance implied by joint residual sum of squares	0.556190476190476	0.556190491802172	1.56116956029351e-08	2e-06	TRUE
+anc-ml-sunfish	anc.ML convergence code	0	0	0	0	TRUE
+anc-ml-sunfish	joint ML diffusion variance	0.0591036371281753	0.0591036371801034	5.19280798916277e-11	1e-06	TRUE
+anc-ml-sunfish	root state	0.0352028376004584	0.0352028376004584	4.85722573273506e-17	1e-06	TRUE
+anc-ml-sunfish	maximum absolute error across ancestral states	8.32667268468867e-17	0	8.32667268468867e-17	1e-06	TRUE
+anc-ml-sunfish	reconstructed joint log likelihood	102.806957219629	102.806957219629	1.4210854715202e-14	1e-06	TRUE
+anc-ml-sunfish	marginal variance implied by joint residual sum of squares	0.113985585890052	0.113985585990199	1.00147015680285e-10	2e-06	TRUE
