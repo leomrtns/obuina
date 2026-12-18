@@ -67,7 +67,8 @@ endif()
 
 add_library(obuina SHARED
   src/version.c src/trees.c src/continuous.c src/discrete.c src/batch.c
-  src/analysis.c src/gaussian.c src/signal.c src/shiva.c src/composition.c)
+  src/analysis.c src/gaussian.c src/signal.c src/shiva.c src/composition.c
+  src/association.c src/association_models.c src/resampling.c src/null_models.c)
 add_library(obuina::obuina ALIAS obuina)
 target_compile_features(obuina PUBLIC c_std_17)
 set_target_properties(obuina PROPERTIES C_EXTENSIONS OFF VERSION ${PROJECT_VERSION} SOVERSION 0)
@@ -114,12 +115,14 @@ add_executable(obuina_example examples/basic.c)
 target_link_libraries(obuina_example PRIVATE obuina m)
 add_executable(obuina_common_example examples/common_api.c)
 target_link_libraries(obuina_common_example PRIVATE obuina m)
+add_executable(obuina_association_example examples/association.c)
+target_link_libraries(obuina_association_example PRIVATE obuina m)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  foreach(target obuina obuina_cli obuina_example obuina_common_example)
+  foreach(target obuina obuina_cli obuina_example obuina_common_example obuina_association_example)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   endforeach()
   if(BT_SANITISE)
-    set(sanitise_targets obuina obuina_cli obuina_example obuina_common_example)
+    set(sanitise_targets obuina obuina_cli obuina_example obuina_common_example obuina_association_example)
     if(obuina_bundle_curupixa)
       foreach(component core runtime phylogenetics)
         get_target_property(library curupixa::${component} ALIASED_TARGET)
@@ -134,7 +137,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 if(BT_BUILD_TESTS)
   enable_testing()
-  foreach(name trees continuous discrete gaussian pgls_lambda signal composition shiva analysis)
+  foreach(name trees continuous discrete gaussian pgls_lambda signal composition shiva analysis association)
     add_executable(test_${name} tests/test_${name}.c)
     target_link_libraries(test_${name} PRIVATE obuina m)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
@@ -155,6 +158,8 @@ if(BT_BUILD_TESTS)
       $<TARGET_FILE:obuina_cli> $<TARGET_FILE:obuina> ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME common_interface COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_common.py
       $<TARGET_FILE:obuina> ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME association_workflow COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_association.py
+      $<TARGET_FILE:obuina> ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME common_cli COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_common_cli.py
       $<TARGET_FILE:obuina_cli>)
     add_test(NAME composition_workflow COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_composition_workflow.py
@@ -162,6 +167,7 @@ if(BT_BUILD_TESTS)
   endif()
   add_test(NAME c_example COMMAND obuina_example)
   add_test(NAME c_common_example COMMAND obuina_common_example)
+  add_test(NAME c_association_example COMMAND obuina_association_example)
 endif()
 if(BT_VALIDATE_EXTERNAL)
   enable_testing()
@@ -183,6 +189,15 @@ if(BT_VALIDATE_EXTERNAL)
     "${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}" "${CMAKE_VERSION}" "$<CONFIG>")
   add_test(NAME external_validation COMMAND ${validation_command} "${BT_EXTERNAL_PROFILE}")
   set_tests_properties(external_validation PROPERTIES LABELS external TIMEOUT 1200)
+  set(BT_TREEWAS_SOURCE_DIR "" CACHE PATH "Optional treeWAS source checkout for direct score validation")
+  if(BT_TREEWAS_SOURCE_DIR)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME external_association_scores COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/validation/association_reference.py"
+      --library "$<TARGET_FILE:obuina>" --treewas-source "${BT_TREEWAS_SOURCE_DIR}"
+      --rscript "${BT_RSCRIPT}" --output "${CMAKE_CURRENT_BINARY_DIR}/external-validation/association-treewas.tsv")
+    set_tests_properties(external_association_scores PROPERTIES LABELS external TIMEOUT 120)
+  endif()
   add_custom_target(archive_validation
     COMMAND ${validation_command} full --archive
     DEPENDS obuina_cli VERBATIM)
@@ -199,6 +214,7 @@ if(obuina_bundle_curupixa)
   # declarations and its licences. External builds use Curupixa's package.
   install(FILES "${obuina_curupixa_source}/include/curupixa/tree.h"
                 "${obuina_curupixa_source}/include/curupixa/status.h"
+                "${obuina_curupixa_source}/include/curupixa/empirical_statistics.h"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/curupixa)
   install(FILES "${obuina_curupixa_source}/LICENSE" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/curupixa)
   install(DIRECTORY "${obuina_curupixa_source}/LICENSES/" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/curupixa)

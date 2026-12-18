@@ -11,6 +11,7 @@ Obuina implements ancestral state reconstruction and phylogenetic comparative me
 | Handle missing or uncertain observations | [Missing and uncertain data](missing-data-and-uncertainty.md) |
 | Work with a specialist method | [Fritz and Purvis's D](method-signal.md) · [ShiVa shifts](method-shiva.md) · [Composition analysis](tutorial-composition.md) |
 | Check published validation | [Validation report](../validation/README.md) |
+| Run bacterial association scores or shared randomisations | [Association methods, C/Python examples and statistical conventions](association.md) |
 ## Method catalogue
 The stable method name can be passed to `bt_method_lookup` in C or to `Tree.analyse` in Python. Run `obuina methods` or call `obuina.methods()` in Python to list the methods in an installed library. The returned method ID selects the request and its result payload. `bt_result_data` borrows the result until `bt_result_free`. See the [public header](../include/obuina.h) for complete parameter and ownership contracts.
 
@@ -31,6 +32,23 @@ The stable method name can be passed to `bt_method_lookup` in C or to `Tree.anal
 | `discrete-likelihoods` | Equal-rates CTMC with uncertain tip observations | Node × state observation-likelihood matrix | `bt_discrete_result` | [C and Python example](missing-data-and-uncertainty.md) |
 | `parsimony` | Ordered or unordered minimum-cost states | Finite alphabet; branch lengths optional | `bt_parsimony_result` | `parsimony` |
 | `signal-d` | Fritz and Purvis's D and two reference tail scores | Binary trait with both states present and positive branches | `bt_signal_result` | `signal-d` |
+| `signal-dispersion` | D's raw dispersion without simulations | Binary tips, positive branches | `double` | `signal-dispersion` |
+| `signal-scale` | D from observed dispersion and supplied BM/random means | Three numbers; no tree | `double` | [Association guide](association.md) |
+| `scoary` | Maximum contrasting edge-disjoint tip pairs and support extremes | Two binary traits, bifurcating tree; pairwise missing allowed | `bt_pair_score` | `scoary --predictor` |
+| `treewas-simultaneous` | Coincident-change association | Two traits; supplied histories optional | `bt_pair_score` | `treewas-simultaneous --predictor` |
+| `treewas-subsequent` | Mean integrated branch agreement | Two traits; supplied histories optional | `bt_pair_score` | `treewas-subsequent --predictor` |
+| `phyc` | Genotype gains on phenotype-positive branches | Binary traits/histories; optional edge mask | `bt_pair_score` | `phyc --predictor` |
+| `evolink` | Diversity-based association and prevalence indices | Binary traits, positive phenotype-subset diversity | `bt_pair_score` | `evolink --predictor` |
+| `goldfinder` | Signed simultaneous-change score | Binary traits or supplied histories | `bt_pair_score` | `goldfinder --predictor` |
+| `simphyni` | Weighted log odds ratio | Binary traits, GSC or supplied weights; pairwise missing allowed | `bt_pair_score` | `simphyni --predictor` |
+| `pgls-association` | Continuous-response regression; first predictor's t score | Complete rows; extra covariates permitted | `bt_lambda_result` | `pgls-association --predictors` |
+| `phylo-logistic` | Binary regression with a fixed phylogenetic covariance penalty | Complete rows; dense covariance; caller fixes variance scale | `bt_logistic_result` | `phylo-logistic --predictors` |
+| `pagel-binary` | Independent/dependent binary CTMC fits and LR score | Two binary traits; both states observed in each | `bt_pagel_result` | `pagel-binary --predictor` |
+| `binary-fit` | Stationary-root gain/loss CTMC ML | Binary tips, nonnegative lengths | `bt_binary_model` | `binary-fit` |
+| `simphyni-fit` | Marginal-flow simulation rates and joint MAP root | Binary tips; optional branch cap | `bt_binary_model` | `simphyni-fit` |
+| `resample` | Shared-replicate empirical test for any score vector | Explicit count, draw and score callbacks; no tree needed | `bt_resampling_result` | [C/Python examples](association.md#use-the-same-draws-for-several-scores) |
+| `pareto-tail` | Optional fitted tail extrapolation | Retained numerical null samples; no tree | `bt_pareto_result` | [Statistical conventions](association.md#optional-pareto-tails-and-effect-shrinkage) |
+| `shrinkage` | Normal-mixture effect shrinkage and local error rates | Effects and positive standard errors across features; no tree | `bt_shrinkage_result` | [Statistical conventions](association.md#optional-pareto-tails-and-effect-shrinkage) |
 | `composition-transform` | CLR, ILR or ALR coordinates | Positive parts; no tree required | `bt_vector_result` | [Compositional example](tutorial-composition.md) |
 | `composition-pic` | Vector independent contrasts and optional noise correction | Coordinate matrix on a bifurcating tree with positive branches | `bt_composition_pic_result` | [Compositional example](tutorial-composition.md) |
 | `composition-noise` | Counting-noise term for CLR distances | Parts and weighted count squares; no tree required | `double` | [Compositional example](tutorial-composition.md) |

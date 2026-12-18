@@ -240,6 +240,20 @@ A zero target denotes a discrepancy or diagnostic tested against zero. Strict ta
 
 </details>
 <!-- End of generated results. -->
+### Association implementation checks
+Checked 2026-12-18 (UTC), using Curupixa commit `7eea3955b5a5d4c561d1416ce1a49ffc2fe175cd`. The Obuina source and test definitions are the ones accompanying this report; the older Brownian/D archive retains its own recorded commits.
+
+The new association suite is separate from the archived Brownian/D run above. It does not change that run's versions or results. The standard Obuina suite now contains 19 passing tests, including all common C/Python selectors, CLI score output, an independent enumeration of 256 four-tip binary pattern pairs for Scoary, exact small branch/diversity/likelihood examples, generator invariants and shared-draw/concurrency tests. The 13 native tests also pass with address and undefined-behaviour sanitisers. Curupixa's four portable-core tests include independent Pareto probability and shrinkage posterior calculations and pass under the same sanitisers; its 42-test shared-library suite also passes. The installed-Curupixa build passes all 21 configured tests, including the existing external-validation subset (77 checks across five cases) and the new treeWAS comparison. These are implementation checks, not estimates of GWAS false-positive rates on bacterial datasets.
+
+**Direct treeWAS comparison:** 64 signed-score comparisons passed for 32 supplied binary/fractional node histories, covering both simultaneous and subsequent scores. The largest absolute error was **5.55 × 10⁻¹⁶**. [All numerical outputs](evidence/association-treewas.tsv) are retained. The reference was `caitiecollins/treeWAS` commit `f44fe94e394d955e5b68c3e68b4a82c5b105f1c5`; the two upstream score functions ran with R 4.5.0 and ape 5.8.1 on explicitly matched node labels. Phenotypes span exactly [0,1], so the adapter asserts that rescaling is the identity. This comparison does not exercise upstream ancestral reconstruction, simulation or multiple-testing pipelines. The check and its data generator are versioned in [association_reference.py](association_reference.py); use this repository commit to reproduce the native implementation.
+
+To repeat this optional check, obtain that treeWAS revision separately and run:
+```sh
+python3 validation/association_reference.py --library build/libobuina.so \
+  --treewas-source /path/to/treeWAS --rscript /path/to/Rscript \
+  --output build/external-validation/association-treewas.tsv
+```
+Alternatively, set `-DBT_VALIDATE_EXTERNAL=ON -DBT_TREEWAS_SOURCE_DIR=/path/to/treeWAS` when configuring. CTest adds `external_association_scores` and writes only under the build directory. The adapter needs Python, R and ape; none is added to the library installation. Ordinary tests need neither R nor the treeWAS checkout. Method conventions and deliberate differences from the other reference implementations are listed in the [association guide](../docs/association.md).
 ## Methods and interpretation
 These comparisons cover Obuina's Brownian joint-rate estimator and Fritz and Purvis's D. Agreement on these cases does not establish agreement for other models, fitted confidence intervals or alternative estimators.
 ### Brownian ancestral states

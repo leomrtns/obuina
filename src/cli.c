@@ -50,12 +50,15 @@ static void usage(FILE *stream)
     "Usage: obuina COMMAND [OPTIONS]\n"
     "Commands: methods, inspect, prepare, midpoint, extend-tips, upgma, compare,\n"
     "  brownian, morley-bm, ou, early-burst, ehd, regime-ou,\n"
-    "  discrete, parsimony, pic, pgls, pgls-lambda, signal-d, shiva\n"
+    "  discrete, parsimony, pic, pgls, pgls-lambda, signal-d, shiva,\n"
+    "  scoary, treewas-simultaneous, treewas-subsequent, phyc, evolink,\n"
+    "  goldfinder, simphyni, pgls-association, phylo-logistic, pagel-binary,\n"
+    "  binary-fit, simphyni-fit, signal-dispersion\n"
     "  --tree FILE       Newick tree (required except upgma)\n"
     "  --data FILE       Tab-separated metadata, header includes taxon\n"
     "  --trait COLUMN    Trait column (default: value)\n"
     "  --traits C1,C2    Independent trait analyses; requires --prefix\n"
-    "  --predictors C1,C2 Regression predictors or extra UPGMA features\n"
+    "  --predictors C1,C2 Regression predictors; one second trait for pair scores\n"
     "  --predictor COL   Backwards-compatible single predictor\n"
     "  --missing MODE    error (default) or estimate (allow missing observations)\n"
     "  --states K        Integer state codes 0..K-1, including unobserved states\n"
@@ -74,7 +77,8 @@ static void usage(FILE *stream)
     "  --seed N          Unsigned D simulation seed (default: 0)\n"
     "  --keep-samples    Write .simulations.tsv for D; requires --prefix\n"
     "  --optimum-penalty N, --variance-penalty N, --max-iterations N\n"
-    "                    Set ShiVa penalties or optimiser iteration budget\n"
+    "                    Set ShiVa penalties or a model's optimiser budget\n"
+    "Association commands calculate scores/fits; reusable simulations are in the C/Python API.\n"
     "  --midpoint        Explicitly midpoint-root before mapping tip metadata\n"
     "  --extend-tips     Explicitly extend terminal edges to equal tip depths\n"
     "  --prefix PATH     Write .nodes.tsv/.summary.tsv/.tree.nwk and method tables\n"
@@ -337,7 +341,20 @@ static unsigned method_options(bt_method method)
     [BT_METHOD_DISCRETE] = CLI_BASIC,
     [BT_METHOD_PARSIMONY] = CLI_BASIC,
     [BT_METHOD_SIGNAL_D] = CLI_BASIC,
-    [BT_METHOD_SHIVA] = CLI_ALPHA
+    [BT_METHOD_SHIVA] = CLI_ALPHA,
+    [BT_METHOD_SCOARY] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_TREEWAS_SIMULTANEOUS] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_TREEWAS_SUBSEQUENT] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_PHYC] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_EVOLINK] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_GOLDFINDER] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_SIMPHYNI] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_PGLS_ASSOCIATION] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS | CLI_LAMBDA,
+    [BT_METHOD_PHYLO_LOGISTIC] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS | CLI_LAMBDA,
+    [BT_METHOD_PAGEL_BINARY] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
+    [BT_METHOD_BINARY_FIT] = CLI_BASIC,
+    [BT_METHOD_SIMPHYNI_FIT] = CLI_BASIC,
+    [BT_METHOD_SIGNAL_DISPERSION] = CLI_BASIC
   };
   return (unsigned)method < BT_METHOD_COUNT ? supported[method] : 0;
 }
@@ -354,6 +371,8 @@ static void request_options(bt_request *request, bt_method method, const options
   request->seed = opt->seed;
   request->keep_samples = opt->keep_samples;
   request->shiva = opt->shiva;
+  if (opt->shiva.max_iterations) request->association.max_iterations = opt->shiva.max_iterations;
+  if (isfinite(opt->lambda)) request->association.lambda = opt->lambda;
   unsigned supported = method_options(method);
   if (supported & CLI_GAUSSIAN) {
     request->gaussian.root = opt->gaussian.root;
@@ -652,7 +671,7 @@ static crpx_status trait_load(const cli_inputs *input, const options *opt, cli_t
   size_t column_id = column(&input->data, opt->trait), n = input->info.nodes, width = input->predictor_names.count;
   if (column_id == SIZE_MAX) return CRPX_ERROR_INVALID_ARGUMENT;
   bool labelled = opt->method == BT_METHOD_DISCRETE || opt->method == BT_METHOD_PARSIMONY;
-  bool signal = opt->method == BT_METHOD_SIGNAL_D;
+  bool signal = opt->method == BT_METHOD_SIGNAL_D || opt->method == BT_METHOD_SIGNAL_DISPERSION;
   bool binary_or_labelled = signal || labelled;
   if (labelled) {
     crpx_status status = build_alphabet(input, opt, column_id, trait);
@@ -795,7 +814,7 @@ static bool write_fit(const cli_inputs *input, const options *opt, const cli_tra
   const bt_discrete_result *disc = method == BT_METHOD_DISCRETE ? fit : NULL;
   const bt_parsimony_result *pars = method == BT_METHOD_PARSIMONY ? fit : NULL;
   const bt_pic_result *pic = method == BT_METHOD_PIC ? fit : NULL;
-  const bt_lambda_result *lambda = method == BT_METHOD_PGLS_LAMBDA ? fit : NULL;
+  const bt_lambda_result *lambda = method == BT_METHOD_PGLS_LAMBDA || method == BT_METHOD_PGLS_ASSOCIATION ? fit : NULL;
   const bt_pgls_result *gls = method == BT_METHOD_PGLS ? fit : lambda ? &lambda->fit : NULL;
   const bt_signal_result *signal = method == BT_METHOD_SIGNAL_D ? fit : NULL;
   const bt_shiva_result *shiva = method == BT_METHOD_SHIVA ? fit : NULL;
@@ -820,6 +839,33 @@ static bool write_fit(const cli_inputs *input, const options *opt, const cli_tra
   if (lambda) fprintf(summary, "lambda\t%.17g\nlambda_fitted\t%d\nflags\t%u\n",
                       lambda->lambda, !!isnan(opt->lambda), lambda->flags);
   if (pic) fprintf(summary, "contrasts\t%zu\n", pic->count);
+  if (method == BT_METHOD_SIGNAL_DISPERSION) fprintf(summary, "observed_score\t%.17g\n", *(const double *)fit);
+  if (method >= BT_METHOD_SCOARY && method <= BT_METHOD_SIMPHYNI) {
+    const bt_pair_score *pair = fit;
+    fprintf(summary, "score\t%.17g\nsigned_score\t%.17g\npairs\t%zu\nsupporting_minimum\t%zu\n"
+      "supporting_maximum\t%zu\nprevalence\t%.17g\n", pair->score, pair->signed_score,
+      pair->pairs, pair->supporting_minimum, pair->supporting_maximum, pair->prevalence);
+  }
+  if (method == BT_METHOD_PGLS_ASSOCIATION) fprintf(summary, "score\t%.17g\n", lambda->t_scores[1]);
+  if (method == BT_METHOD_PHYLO_LOGISTIC) {
+    const bt_logistic_result *logistic = fit;
+    fprintf(summary, "score\t%.17g\nlog_penalised_likelihood\t%.17g\niterations\t%zu\n",
+      logistic->score, logistic->log_penalised_likelihood, logistic->iterations);
+    for (size_t j = 0; j < logistic->parameters; ++j)
+      fprintf(summary, "coefficient_%zu\t%.17g\n", j, logistic->coefficients[j]);
+  }
+  if (method == BT_METHOD_PAGEL_BINARY) {
+    const bt_pagel_result *pagel = fit;
+    fprintf(summary, "score\t%.17g\nindependent_log_likelihood\t%.17g\ndependent_log_likelihood\t%.17g\nflags\t%u\n",
+      pagel->score, pagel->independent_log_likelihood, pagel->dependent_log_likelihood, pagel->flags);
+    for (size_t j = 0; j < 8; ++j) fprintf(summary, "independent_rate_%zu\t%.17g\ndependent_rate_%zu\t%.17g\n",
+      j, pagel->independent_rates[j], j, pagel->dependent_rates[j]);
+  }
+  if (method == BT_METHOD_BINARY_FIT || method == BT_METHOD_SIMPHYNI_FIT) {
+    const bt_binary_model *binary = fit;
+    fprintf(summary, "gain\t%.17g\nloss\t%.17g\nroot_probability\t%.17g\nlog_likelihood\t%.17g\nflags\t%u\n",
+      binary->gain, binary->loss, binary->root_probability, binary->log_likelihood, binary->flags);
+  }
   if (signal) fprintf(summary, "d\t%.17g\nones\t%zu\nobserved_score\t%.17g\nmean_random\t%.17g\n"
     "mean_brownian\t%.17g\nrandom_p_score\t%.17g\nbrownian_p_score\t%.17g\nsimulations\t%zu\nseed\t%" PRIu64 "\n",
     signal->d, signal->ones, signal->observed, signal->mean_random, signal->mean_brownian,
@@ -1018,6 +1064,8 @@ static int run_cli(int argc, char **argv)
   }
   bool disc = opt.method == BT_METHOD_DISCRETE, pars = opt.method == BT_METHOD_PARSIMONY;
   bool signal = opt.method == BT_METHOD_SIGNAL_D, shiva = opt.method == BT_METHOD_SHIVA;
+  bool association_fit = opt.method == BT_METHOD_PHYLO_LOGISTIC || opt.method == BT_METHOD_PAGEL_BINARY ||
+                         opt.method == BT_METHOD_BINARY_FIT || opt.method == BT_METHOD_SIMPHYNI_FIT;
   bool has_regimes = (supported & CLI_REGIMES) != 0;
   if ((!infer && !opt.tree) || ((fit || infer) && !opt.data) || (opt.models && !opt.compare)
       || (opt.traits && (!fit || !opt.prefix)) || ((supported & CLI_REQUIRE_PREDICTORS) && !opt.predictor)
@@ -1026,7 +1074,8 @@ static int run_cli(int argc, char **argv)
       || (opt.states && !(disc || pars)) || (isfinite(opt.lambda) && !(supported & CLI_LAMBDA))
       || (opt.keep_samples && !opt.prefix) || ((opt.simulations || opt.seed_set || opt.keep_samples) && !signal)
       || (signal && opt.allow_missing)
-      || ((isfinite(opt.shiva.optimum_penalty) || isfinite(opt.shiva.variance_penalty) || opt.shiva.max_iterations) && !shiva)
+      || ((isfinite(opt.shiva.optimum_penalty) || isfinite(opt.shiva.variance_penalty)) && !shiva)
+      || (opt.shiva.max_iterations && !shiva && !association_fit)
       || (opt.gaussian.stationary_root && !(supported & CLI_STATIONARY_ROOT))
       || (isfinite(opt.gaussian.optimum) && !(supported & CLI_OPTIMUM))
       || (isfinite(opt.gaussian.root) && !(supported & CLI_GAUSSIAN))

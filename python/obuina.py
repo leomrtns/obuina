@@ -151,6 +151,15 @@ class Tree:
     """Run any registered method against this tree using the common C API."""
     return _analyse(self, method, values, _tree_type=type(self), **options)
 
+  def scorer(self, methods, **options):
+    return AssociationScorer(self, methods, **options)
+
+  def generator(self, values, kind, **options):
+    return NullGenerator(self, values, kind, **options)
+
+  def test_association(self, first, second, methods, **options):
+    return association_test(self, first, second, methods, **options)
+
   def compare(self, values, methods=("brownian", "ou"), predictors=(), allow_missing=False):
     """Compare Gaussian likelihood fits. Pass method names or method -> options."""
     lib = _analysis_library()
@@ -332,6 +341,34 @@ class _ShivaOptions(C.Structure):
     ("max_iterations", _size)]
 
 
+class _AssociationOptions(C.Structure):
+  _fields_ = [("ancestral", C.c_bool), ("genotype_events", C.c_bool),
+    ("scoary_direction", C.c_int),
+    ("edge_mask", C.POINTER(C.c_ubyte)), ("tip_weights", _doublep),
+    *((name, C.c_double) for name in ("pseudocount", "branch_cap", "lambda_", "random_variance", "tolerance")),
+    ("max_iterations", _size), ("root_weights", C.c_double * 4)]
+
+
+class _TailOptions(C.Structure):
+  _fields_ = [("tail", C.c_int), *((name, C.c_double) for name in ("observed", "centre", "fraction")),
+    ("minimum", _size)]
+
+
+class _ShrinkageOptions(C.Structure):
+  _fields_ = [("scales", _doublep), ("components", _size), ("max_iterations", _size),
+    ("tolerance", C.c_double), ("null_weight", C.c_double)]
+
+
+_DrawCallback = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint64, _size)
+_ScoresCallback = C.CFUNCTYPE(C.c_int, C.c_void_p, _doublep, _size)
+
+
+class _ResamplingRequest(C.Structure):
+  _fields_ = [("observed", _doublep), ("tails", C.POINTER(C.c_int)), ("centres", _doublep),
+    ("count", _size), ("simulations", _size), ("seed", C.c_uint64), ("keep_samples", C.c_bool),
+    ("draw", _DrawCallback), ("evaluate", _ScoresCallback), ("user_data", C.c_void_p)]
+
+
 class _Request(C.Structure):
   _fields_ = [
     ("size", _size), ("method", C.c_int),
@@ -341,7 +378,58 @@ class _Request(C.Structure):
     *((name, C.c_double) for name in ("tolerance", "rate", "lambda_")),
     *((name, C.c_bool) for name in ("fit_rate", "ordered", "keep_samples")),
     ("simulations", _size), ("seed", C.c_uint64), ("gaussian", _GaussianOptions),
-    ("shiva", _ShivaOptions), ("transform", C.c_int), ("reference", _size)]
+    ("shiva", _ShivaOptions), ("transform", C.c_int), ("reference", _size),
+    ("association", _AssociationOptions), ("resampling", C.POINTER(_ResamplingRequest)),
+    ("tail", _TailOptions), ("shrinkage", _ShrinkageOptions)]
+
+
+class _PairScore(C.Structure):
+  _fields_ = [*((name, _size) for name in ("tips", "pairs", "supporting_minimum", "supporting_maximum")),
+    *((name, C.c_double) for name in ("score", "signed_score", "prevalence"))]
+
+
+class _Logistic(C.Structure):
+  _fields_ = [*((name, _size) for name in ("tips", "parameters", "iterations")),
+    ("score", C.c_double), ("log_penalised_likelihood", C.c_double),
+    *((name, _doublep) for name in ("coefficients", "probabilities", "latent"))]
+
+
+class _BinaryModel(C.Structure):
+  _fields_ = [*((name, C.c_double) for name in ("gain", "loss", "root_probability", "log_likelihood")),
+    ("flags", C.c_uint)]
+
+
+class _Pagel(C.Structure):
+  _fields_ = [("tips", _size), *((name, C.c_double) for name in
+    ("score", "independent_log_likelihood", "dependent_log_likelihood")),
+    ("independent_rates", C.c_double * 8), ("dependent_rates", C.c_double * 8), ("flags", C.c_uint)]
+
+
+class _Resampling(C.Structure):
+  _fields_ = [("count", _size), ("simulations", _size), ("seed", C.c_uint64),
+    *((name, _doublep) for name in ("observed", "mean", "standard_deviation", "p_values", "samples")),
+    ("extreme", C.POINTER(_size))]
+
+
+class _ParetoFit(C.Structure):
+  _fields_ = [("observations", _size), ("exceedances", _size),
+    *((name, C.c_double) for name in ("threshold", "shape", "scale", "tail_mass"))]
+
+
+class _Pareto(C.Structure):
+  _fields_ = [("fit", _ParetoFit), *((name, C.c_double) for name in ("p_value", "log_p_value", "empirical_p_value"))]
+
+
+class _Shrinkage(C.Structure):
+  _fields_ = [("count", _size), ("components", _size), ("iterations", _size), ("log_likelihood", C.c_double),
+    *((name, _doublep) for name in ("scales", "weights", "mean", "standard_deviation",
+                                   "local_false_sign_rate", "local_false_discovery_rate")), ("converged", C.c_uint)]
+
+
+class _NullOptions(C.Structure):
+  _fields_ = [("kind", C.c_int), ("binary", _BinaryModel), ("event_counts", C.POINTER(_size)),
+    ("root_probabilities", _doublep), ("event_count", _size), ("root_probability", C.c_double),
+    ("branch_cap", C.c_double), ("edge_mask", C.POINTER(C.c_ubyte))]
 
 
 class _Comparison(C.Structure):
@@ -412,6 +500,18 @@ def _bind_analysis(lib):
     "bt_result_take_tree": ([pointer, _doublep], pointer),
     "bt_result_free": ([pointer], None),
     "bt_compare": ([pointer, C.POINTER(_Request), _size, C.POINTER(_Comparison)], C.c_int),
+    "bt_association_options_default": ([], _AssociationOptions),
+    "bt_association_prepare": ([pointer, C.POINTER(pointer)], C.c_int),
+    "bt_association_workspace_free": ([pointer], None),
+    "bt_association_scores": ([pointer, _doublep, _doublep, C.POINTER(C.c_int), _size,
+      C.POINTER(_AssociationOptions), C.POINTER(_PairScore)], C.c_int),
+    "bt_null_options_default": ([C.c_int], _NullOptions),
+    "bt_null_create": ([pointer, _doublep, C.POINTER(_NullOptions), C.POINTER(pointer)], C.c_int),
+    "bt_null_draw": ([pointer, C.c_uint64, _size, _doublep, _size], C.c_int),
+    "bt_null_free": ([pointer], None),
+    "bt_adjust_p_values": ([_doublep, _size, C.c_int, _doublep], C.c_int),
+    "bt_branch_outlier_cap": ([pointer, _doublep], C.c_int),
+    "bt_scoary_binomial": ([C.POINTER(_PairScore), _doublep, _doublep], C.c_int),
   }
   for name, (args, result) in signatures.items():
     function = getattr(lib, name)
@@ -430,6 +530,8 @@ def methods():
 _gaussian_methods = {"morley-bm", "ou", "early-burst", "ehd", "regime-ou"}
 _tree_result_methods = {"upgma", "midpoint", "extend-tips"}
 _discrete_methods = {"discrete", "discrete-likelihoods"}
+_pair_methods = {"scoary", "treewas-simultaneous", "treewas-subsequent", "phyc", "evolink", "goldfinder", "simphyni"}
+_regression_methods = {"pgls", "pgls-lambda", "pgls-association", "phylo-logistic"}
 
 
 def _array(values):
@@ -445,7 +547,7 @@ def _unsigned(value, upper, name):
 def _request(tree, method, values, predictors, matrix, metadata, states, allow_missing, options):
   lib = _analysis_library()
   predictors = tuple(predictors)
-  if predictors and method not in {"pgls", "pgls-lambda", "composition-noise"}:
+  if predictors and method not in (_regression_methods | _pair_methods | {"pagel-binary", "composition-noise", "shrinkage"}):
     raise TypeError(f"{method} does not accept predictors")
   if matrix is not None and method not in {"composition-pic", "discrete-likelihoods"}:
     raise TypeError(f"{method} does not accept a matrix")
@@ -471,17 +573,17 @@ def _request(tree, method, values, predictors, matrix, metadata, states, allow_m
     request.names_count, request.columns = len(names), width
     data = _array([float(x) for name in names for x in metadata[name]])
     request.values, request.value_count = data, len(data)
-  elif method in {"composition-transform", "composition-noise"}:
+  elif method in {"composition-transform", "composition-noise", "signal-scale", "pareto-tail", "shrinkage"}:
     data = _array(list(values))
     request.values, request.value_count = data, len(data)
-    if method == "composition-noise":
+    if method in {"composition-noise", "shrinkage"}:
       weights = _array(list(predictors))
       request.predictors, request.predictor_count = weights, len(weights)
   else:
     if tree is None:
       raise ValueError(f"{method} requires a tree")
     tree._alive()
-    if method == "signal-d":
+    if method in {"signal-d", "signal-dispersion"}:
       data = tree._observations(sources, _size,
         lambda x: _unsigned(x, 1, "binary state"), allow_missing=False)
       request.states, request.state_count = data, len(data)
@@ -521,10 +623,20 @@ def _request(tree, method, values, predictors, matrix, metadata, states, allow_m
       data = _array([column[i] for i in range(len(columns[0])) for column in columns])
       request.values, request.value_count, request.columns = data, len(data), len(columns)
     elif method not in (_tree_result_methods | {"inspect"}):
-      data = tree._continuous(sources, allow_missing)
+      if method in _pair_methods and options.get("ancestral"):
+        if len(sources) != len(tree.nodes) or any(len(column) != len(sources) for column in predictors):
+          raise ValueError("ancestral arrays need one value for every node ID")
+        data = _array(sources)
+      else:
+        data = tree._continuous(sources, allow_missing)
       request.values, request.value_count = data, len(data)
-      if method in {"pgls", "pgls-lambda"}:
-        columns = [tree._continuous(column, allow_missing) for column in predictors]
+      if method in (_regression_methods | _pair_methods | {"pagel-binary"}):
+        if method in _pair_methods and (options.get("ancestral") or options.get("genotype_events")):
+          columns = [_array(column) for column in predictors]
+          if any(len(column) != len(data) for column in columns):
+            raise ValueError("Node arrays need one value per node ID")
+        else:
+          columns = [tree._continuous(column, allow_missing) for column in predictors]
         request.predictors = _array([column[i] for i in range(len(data)) for column in columns])
         request.predictor_count = len(columns)
 
@@ -542,7 +654,7 @@ def _request(tree, method, values, predictors, matrix, metadata, states, allow_m
     if option in options:
       upper = (1 << 64) - 1 if option == "seed" else _size(-1).value
       setattr(request, option, _unsigned(options.pop(option), upper, option))
-  if method == "pgls-lambda" and "lambda_" in options:
+  if method in {"pgls-lambda", "pgls-association"} and "lambda_" in options:
     lambda_ = options.pop("lambda_")
     request.lambda_ = math.nan if lambda_ is None else float(lambda_)
   if method == "composition-transform" and "transform" in options:
@@ -559,6 +671,24 @@ def _request(tree, method, values, predictors, matrix, metadata, states, allow_m
       elif val is None and option != "stationary_root":
         val = math.nan
       setattr(request.gaussian, option, val)
+  if method in (_pair_methods | {"phylo-logistic", "pagel-binary", "binary-fit", "simphyni-fit"}):
+    _association_options(request.association, options, len(tree.nodes))
+  if method == "pareto-tail":
+    for name, _ in _TailOptions._fields_:
+      if name in options:
+        value = options.pop(name)
+        if name == "tail": value = ("upper", "lower", "absolute").index(value)
+        if name == "minimum": value = _unsigned(value, _size(-1).value, name)
+        setattr(request.tail, name, value)
+  if method == "shrinkage":
+    if "scales" in options:
+      scales = _array(options.pop("scales"))
+      request.shrinkage.scales, request.shrinkage.components = scales, len(scales)
+    for name in ("max_iterations", "tolerance", "null_weight"):
+      if name in options:
+        value = options.pop(name)
+        if name == "max_iterations": value = _unsigned(value, _size(-1).value, name)
+        setattr(request.shrinkage, name, value)
   if method == "shiva":
     for option, _ in _ShivaOptions._fields_:
       if option in options:
@@ -569,6 +699,23 @@ def _request(tree, method, values, predictors, matrix, metadata, states, allow_m
   if options:
     raise TypeError(f"Unexpected options for {method}: {', '.join(options)}")
   return request, labels, sources
+
+
+def _association_options(target, options, nodes):
+  """Consume only declared options, retaining ctypes-owned arrays with the request."""
+  for name, _ in _AssociationOptions._fields_:
+    if name not in options:
+      continue
+    value = options.pop(name)
+    if name in {"tip_weights", "edge_mask"}:
+      if len(value) != nodes: raise ValueError(f"{name} needs one entry per node")
+      value = (C.c_ubyte * nodes)(*[_unsigned(x, 1, name) for x in value]) if name == "edge_mask" else _array(value)
+    elif name == "root_weights":
+      if len(value) != 4: raise ValueError("root_weights must contain four numbers")
+      value = (C.c_double * 4)(*value)
+    elif name == "max_iterations": value = _unsigned(value, _size(-1).value, name)
+    elif name == "scoary_direction" and value not in (-1, 0, 1): raise ValueError("scoary_direction is -1, 0 or 1")
+    setattr(target, name, value)
 
 
 def _scalars(fit):
@@ -592,7 +739,11 @@ def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type
            "pgls": _PGLS, "pgls-lambda": _Lambda, "pic": _PIC, "discrete": _Discrete,
            "discrete-likelihoods": _Discrete, "parsimony": _Parsimony, "signal-d": _Signal,
            "shiva": _Shiva, "composition-pic": _CompositionPIC, "composition-transform": _Vector,
-           "composition-noise": C.c_double}
+           "composition-noise": C.c_double, "pgls-association": _Lambda,
+           "phylo-logistic": _Logistic, "pagel-binary": _Pagel, "binary-fit": _BinaryModel,
+           "simphyni-fit": _BinaryModel,
+           "signal-dispersion": C.c_double, "signal-scale": C.c_double, "resample": _Resampling,
+           "pareto-tail": _Pareto, "shrinkage": _Shrinkage, **{name: _PairScore for name in _pair_methods}}
   fit = C.cast(payload, C.POINTER(_Gaussian if method in _gaussian_methods else types[method])).contents
   if method == "brownian":
     return tree._brownian_dict(fit, sources)
@@ -620,17 +771,28 @@ def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type
             for i in range(fit.count)]
   if method == "pgls":
     return _pgls_dict(fit)
-  if method == "pgls-lambda":
+  if method in {"pgls-lambda", "pgls-association"}:
     data = _pgls_dict(fit.fit)
     data.update({"lambda": getattr(fit, "lambda"), "flags": fit.flags,
                  "t_scores": list(fit.t_scores[:fit.fit.parameters]),
                  "coefficient_p_values": list(fit.coefficient_p_values[:fit.fit.parameters])})
+    if method == "pgls-association": data["score"] = fit.t_scores[1]
     return data
-  if method == "composition-noise":
+  if method in {"composition-noise", "signal-dispersion", "signal-scale"}:
     return fit.value
   if method == "composition-transform":
     return list(fit.values[:fit.count])
   data = _scalars(fit)
+  if method == "phylo-logistic":
+    data["coefficients"] = list(fit.coefficients[:fit.parameters])
+    data["probabilities"] = list(fit.probabilities[:len(tree.nodes)])
+    data["latent"] = list(fit.latent[:len(tree.nodes)])
+  if method == "pagel-binary":
+    data.update(independent_rates=list(fit.independent_rates), dependent_rates=list(fit.dependent_rates))
+  if method == "pareto-tail": data["fit"] = _scalars(fit.fit)
+  if method == "shrinkage":
+    for name in ("scales", "weights", "mean", "standard_deviation", "local_false_sign_rate", "local_false_discovery_rate"):
+      data[name] = list(getattr(fit, name)[:fit.components if name in {"scales", "weights"} else fit.count])
   lengths = {"signal-d": "simulations", "shiva": "nodes", "composition-pic": "count"}
   if method in lengths:
     count = getattr(fit, lengths[method])
@@ -643,6 +805,10 @@ def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type
 
 def _analyse(tree, method, values=None, *, predictors=(), matrix=None, metadata=None,
              states=None, allow_missing=False, _tree_type=Tree, logger=None, **options):
+  if method == "resample":
+    if predictors or matrix is not None or metadata is not None or states is not None or allow_missing:
+      raise TypeError("resample accepts observed scores, draw and score callbacks, and sampling options")
+    return resample(values, logger=tree._logger if tree is not None else logger, **options)
   request, labels, sources = _request(tree, method, values, predictors, matrix, metadata,
                                       states, allow_missing, options)
   lib = _analysis_library()
@@ -670,3 +836,400 @@ def _analyse(tree, method, values=None, *, predictors=(), matrix=None, metadata=
 def analyse(method, values=None, **options):
   """Run a tree-independent method such as UPGMA or a compositional transform."""
   return _analyse(None, method, values, **options)
+
+
+class AssociationScorer:
+  """Prepared score-only workspace. Share a Tree, but give each worker its own scorer.
+
+  Calling the object returns a mapping of method names to numerical scores.
+  Use details() to retain signed scores and Scoary's pairing counts as well.
+  """
+  def __init__(self, tree, methods, *, allow_missing=False, **options):
+    self._pointer = C.c_void_p()
+    self._nodes = tree.nodes
+    self.methods = (methods,) if isinstance(methods, str) else tuple(methods)
+    if not self.methods or len(set(self.methods)) != len(self.methods) or set(self.methods) - _pair_methods:
+      raise ValueError("Choose distinct pair-score methods from the method catalogue")
+    lib = _analysis_library()
+    self._ids = (C.c_int * len(self.methods))()
+    for i, name in enumerate(self.methods):
+      value = C.c_int()
+      _check(lib.bt_method_lookup(name.encode(), C.byref(value)))
+      self._ids[i] = value.value
+    self._options = lib.bt_association_options_default()
+    _association_options(self._options, options, len(self._nodes))
+    if options: raise TypeError(f"Unexpected score options: {', '.join(options)}")
+    self._allow_missing = allow_missing
+    _check(lib.bt_association_prepare(tree._pointer, C.byref(self._pointer)))
+
+  def details(self, first, second):
+    if not self._pointer: raise ValueError("Scorer has been closed")
+    a = _node_values(self._nodes, first, self._options.ancestral, self._allow_missing)
+    b = _node_values(self._nodes, second, self._options.ancestral or self._options.genotype_events,
+                     self._allow_missing)
+    results = (_PairScore * len(self.methods))()
+    _check(_analysis_library().bt_association_scores(self._pointer, a, b, self._ids,
+      len(self.methods), C.byref(self._options), results))
+    return {name: _scalars(value) for name, value in zip(self.methods, results)}
+
+  def __call__(self, first, second):
+    return {name: result["score"] for name, result in self.details(first, second).items()}
+
+  def close(self):
+    if getattr(self, "_pointer", None):
+      _analysis_library().bt_association_workspace_free(self._pointer)
+      self._pointer = C.c_void_p()
+
+  def __enter__(self): return self
+  def __exit__(self, *_): self.close()
+  def __del__(self): self.close()
+  def __copy__(self): raise TypeError("Create a separate scorer for each worker")
+  def __deepcopy__(self, memo): return self.__copy__()
+
+
+def _node_values(nodes, values, ancestral=False, allow_missing=False):
+  """Convert a label mapping or an explicitly node-indexed history without retaining it."""
+  if ancestral:
+    if hasattr(values, "keys") or len(values) != len(nodes):
+      raise ValueError("A history needs a sequence with one value per node ID")
+    return _array(values)
+  names = [node["label"] for node in nodes if node["is_tip"]]
+  if None in names or len(set(names)) != len(names): raise ValueError("Tree requires unique named tips")
+  if set(values) - set(names) or (not allow_missing and set(values) != set(names)):
+    raise ValueError("Metadata and tree must have matching tip names")
+  result = [math.nan] * len(nodes)
+  for node in nodes:
+    if node["is_tip"]:
+      value = values.get(node["label"])
+      if value is None: value = math.nan
+      value = float(value)
+      if math.isinf(value) or (math.isnan(value) and not allow_missing):
+        raise ValueError("Missing values require allow_missing=True; infinity is invalid")
+      result[node["node_id"]] = value
+  return _array(result)
+
+
+class NullGenerator:
+  """Independent deterministic draws indexed by (seed, replicate); no implicit test.
+
+  kind is permutation, binary-ctmc, branch-events, brownian-threshold or phyc.
+  PHYC produces edge-event arrays, while CTMC and branch-events can return full
+  histories with ancestral=True. Each worker must own a separate generator.
+  """
+  def __init__(self, tree, values, kind, *, allow_missing=False, **options):
+    self._pointer = C.c_void_p()
+    self._nodes = tree.nodes
+    self.kind = kind
+    lib = _analysis_library()
+    kinds = ("permutation", "binary-ctmc", "branch-events", "brownian-threshold", "phyc")
+    settings = lib.bt_null_options_default(kinds.index(kind))
+    if "model" in options:
+      model = options.pop("model")
+      for name in ("gain", "loss", "root_probability"):
+        setattr(settings.binary, name, model[name])
+    if "event_counts" in options:
+      counts = list(options.pop("event_counts"))
+      settings.event_counts = (_size * len(counts))(*[_unsigned(x, _size(-1).value, "event count") for x in counts])
+      settings.event_count = len(counts)
+    if "root_probabilities" in options:
+      roots = list(options.pop("root_probabilities"))
+      if len(roots) != settings.event_count: raise ValueError("Supply one root probability per event count")
+      settings.root_probabilities = _array(roots)
+    if "edge_mask" in options:
+      mask = list(options.pop("edge_mask"))
+      if len(mask) != len(self._nodes): raise ValueError("edge_mask needs one entry per node")
+      settings.edge_mask = (C.c_ubyte * len(mask))(*[_unsigned(x, 1, "edge mask") for x in mask])
+    for name in ("root_probability", "branch_cap"):
+      if name in options: setattr(settings, name, options.pop(name))
+    if options: raise TypeError(f"Unexpected generator options: {', '.join(options)}")
+    data = _node_values(self._nodes, values, allow_missing=allow_missing)
+    _check(lib.bt_null_create(tree._pointer, data, C.byref(settings), C.byref(self._pointer)))
+
+  def draw(self, seed, replicate, *, ancestral=False):
+    if not self._pointer: raise ValueError("Generator has been closed")
+    if ancestral and self.kind in {"permutation", "brownian-threshold"}:
+      raise ValueError("This generator produces tip observations, not binary ancestral histories")
+    seed = _unsigned(seed, (1 << 64) - 1, "seed")
+    replicate = _unsigned(replicate, _size(-1).value, "replicate")
+    values = (C.c_double * len(self._nodes))()
+    _check(_analysis_library().bt_null_draw(self._pointer, seed, replicate, values, len(values)))
+    if ancestral or self.kind == "phyc": return list(values)
+    return {node["label"]: values[node["node_id"]] for node in self._nodes if node["is_tip"]}
+
+  def close(self):
+    if getattr(self, "_pointer", None):
+      _analysis_library().bt_null_free(self._pointer)
+      self._pointer = C.c_void_p()
+
+  def __enter__(self): return self
+  def __exit__(self, *_): self.close()
+  def __del__(self): self.close()
+  def __copy__(self): raise TypeError("Create a separate generator for each worker")
+  def __deepcopy__(self, memo): return self.__copy__()
+
+
+def resample(observed, draw, score, *, simulations, seed=0, tails="upper", centres=None,
+             keep_samples=False, logger=None):
+  """Draw once per replicate and compute every requested score on that draw.
+
+  draw(seed, replicate) returns any Python object; score(object) returns a
+  numeric scalar, sequence or named mapping matching observed. Callback errors
+  propagate to the caller. Tails are upper, lower, absolute or two-sided.
+  """
+  named = hasattr(observed, "keys")
+  scalar = isinstance(observed, (int, float))
+  names = list(observed) if named else None
+  values = [observed[name] for name in names] if named else [observed] if scalar else list(observed)
+  n = len(values)
+  if not n: raise ValueError("Supply at least one observed score")
+  if isinstance(tails, str): tails = [tails] * n
+  if centres is None: centres = [0.] * n
+  if len(tails) != n or len(centres) != n: raise ValueError("Supply one tail and centre per score")
+  tail_ids = ("upper", "lower", "absolute", "two-sided")
+  q = _ResamplingRequest()
+  q.observed, q.tails, q.centres = _array(values), (C.c_int * n)(*(tail_ids.index(t) for t in tails)), _array(centres)
+  q.count = n
+  q.simulations = _unsigned(simulations, _size(-1).value, "simulations")
+  q.seed = _unsigned(seed, (1 << 64) - 1, "seed")
+  q.keep_samples = keep_samples
+  sample, errors = [], []
+
+  @_DrawCallback
+  def generate(_, seed, replicate):
+    try:
+      sample[:] = [draw(seed, replicate)]
+      return 0
+    except Exception as error:
+      errors.append(error)
+      return 1
+
+  @_ScoresCallback
+  def evaluate(_, output, count):
+    try:
+      result = score(sample[0])
+      if named:
+        if set(result) != set(names): raise ValueError("Callback score names changed")
+        result = [result[name] for name in names]
+      elif scalar: result = [result]
+      else: result = list(result)
+      if len(result) != count: raise ValueError("Callback returned the wrong number of scores")
+      for i, value in enumerate(result): output[i] = float(value)
+      return 0
+    except Exception as error:
+      errors.append(error)
+      return 1
+
+  q.draw, q.evaluate = generate, evaluate
+  lib = _analysis_library()
+  request = _Request()
+  method = C.c_int()
+  _check(lib.bt_method_lookup(b"resample", C.byref(method)))
+  _check(lib.bt_request_init(C.byref(request), C.sizeof(request), method))
+  request.resampling = C.pointer(q)
+  context, result = C.c_void_p(), C.c_void_p()
+  callback = _log_callback(logger)
+  try:
+    if logger is not None: _check(lib.bt_context_create_with_logger(None, callback, None, C.byref(context)))
+    status = lib.bt_run(context, C.byref(request), C.byref(result))
+    if errors: raise errors[0]
+    _check(status)
+    fit = C.cast(lib.bt_result_data(result, method), C.POINTER(_Resampling)).contents
+    data = _scalars(fit)
+    data["names"] = names
+    for name in ("observed", "mean", "standard_deviation", "p_values", "extreme"):
+      data[name] = list(getattr(fit, name)[:n])
+    data["samples"] = [list(fit.samples[i*n:(i+1)*n]) for i in range(fit.simulations)] if fit.samples else None
+    return data
+  finally:
+    lib.bt_result_free(result)
+    lib.bt_context_free(context)
+
+
+def adjust_p_values(values, method="bh"):
+  """Explicit family correction: bonferroni, holm, bh or by. Input is unchanged."""
+  values = list(values)
+  adjusted = (C.c_double * len(values))()
+  _check(_analysis_library().bt_adjust_p_values(_array(values), len(values),
+    ("bonferroni", "holm", "bh", "by").index(method), adjusted))
+  return list(adjusted)
+
+
+def homoplasy_profile(tree, traits):
+  """Stream binary trait mappings into paired parsimony event counts and root P(1).
+
+  Ambiguous root assignments contribute 0.5; caller chooses which loci define
+  the empirical background. The returned profile can drive either treeWAS or
+  Goldfinder simulations without retaining a genome-wide matrix.
+  """
+  counts, roots = [], []
+  for values in traits:
+    reconstruction = tree.analyse("parsimony", values, states=[0, 1])
+    root = next(node for node in reconstruction["nodes"] if node["parent_id"] is None)
+    counts.append(round(reconstruction["score"]))
+    roots.append(sum(root["optimal_states"]) / len(root["optimal_states"]))
+  if not counts: raise ValueError("Supply at least one trait for an empirical homoplasy profile")
+  return {"event_counts": counts, "root_probabilities": roots}
+
+
+def extrapolate_result(result, *, tails, centres=None, **options):
+  """Return optional fitted probabilities beside an unchanged resampling result.
+
+  Degenerate or undersampled tails retain their empirical probability and an
+  explicit failure message. Fitting each directional tail is necessary for a
+  two-sided test; it must not be replaced by an absolute score about zero.
+  """
+  if result["samples"] is None: raise ValueError("Retain samples to fit a Pareto tail")
+  count = result["count"]
+  if isinstance(tails, str): tails = [tails] * count
+  if centres is None: centres = [0.] * count
+  if len(tails) != count or len(centres) != count: raise ValueError("Supply one tail and centre per score")
+  fits, probabilities = [], []
+  for column in range(count):
+    samples = [row[column] for row in result["samples"]]
+    observed = result["observed"][column]
+    directions = ("upper", "lower") if tails[column] == "two-sided" else (tails[column],)
+    estimates = []
+    records = []
+    for direction in directions:
+      try:
+        fitted = analyse("pareto-tail", samples, observed=observed, tail=direction,
+                         centre=centres[column], **options)
+        estimates.append(fitted["p_value"])
+        records.append(fitted)
+      except ValueError as error:
+        # This is a recorded fallback, never an unlabelled replacement estimate.
+        if direction == "upper": extreme = sum(x >= observed for x in samples)
+        elif direction == "lower": extreme = sum(x <= observed for x in samples)
+        else: extreme = sum(abs(x-centres[column]) >= abs(observed-centres[column]) for x in samples)
+        empirical = (extreme + 1) / (len(samples) + 1)
+        estimates.append(empirical)
+        records.append({"p_value": empirical, "fallback": str(error)})
+    probabilities.append(min(1., 2*min(estimates)) if len(directions) == 2 else estimates[0])
+    fits.append(records)
+  return {"p_values": probabilities, "tails": fits}
+
+
+def association_test(tree, first, second, methods, *, null, simulations, seed=0,
+                     generator_options=None, score_options=None, tails=None,
+                     keep_samples=False, pareto=None):
+  """Explicit calibration recipe for one pair and one or several scores.
+
+  null='scoary' permutes the phenotype; 'permutation' permutes the second trait;
+  'treewas' simulates the second trait from an
+  explicit homoplasy profile; 'goldfinder' simulates two independent profile
+  draws; 'phyc' redistributes observed genotype gains. 'binary-ctmc' and
+  'brownian-threshold' allow alternative calibrations. 'simphyni' fits both
+  traits and takes the maximum of their two anchored, two-sided tests.
+  These choices define different null hypotheses: see docs/association.md.
+  """
+  from contextlib import ExitStack
+  methods = (methods,) if isinstance(methods, str) else tuple(methods)
+  if not methods or set(methods) - _pair_methods: raise ValueError("Choose pair-score methods")
+  generator_options = dict(generator_options or {})
+  score_options = dict(score_options or {})
+  if score_options.get("ancestral") or score_options.get("genotype_events"):
+    raise ValueError("Recipes take tip mappings; use scorer and resample directly for supplied histories")
+  if null == "simphyni":
+    if methods != ("simphyni",): raise ValueError("The SimPhyNI recipe calibrates its weighted odds score")
+    if tails is not None and tails != "two-sided": raise ValueError("SimPhyNI uses two directional, two-sided tests")
+    return _simphyni_test(tree, first, second, simulations, seed, keep_samples, pareto,
+                         generator_options, score_options)
+  if null not in {"permutation", "scoary", "treewas", "goldfinder", "phyc", "binary-ctmc", "brownian-threshold"}:
+    raise ValueError("Unknown association null recipe")
+  if null == "phyc" and methods != ("phyc",): raise ValueError("PhyC draws edge gains, suitable only for its score")
+  if tails is None:
+    tails = ["absolute" if name in {"evolink", "simphyni", "goldfinder"} else "upper" for name in methods]
+  with ExitStack() as stack:
+    scorer = stack.enter_context(tree.scorer(methods, **score_options))
+    details = scorer.details(first, second)
+    observed = {name: value["score"] for name, value in details.items()}
+    if "scoary" in methods and not score_options.get("scoary_direction"):
+      # Scoary calibrates in the direction selected from the observed pair.
+      # Select it once, rather than choosing again for each randomisation.
+      score_options["scoary_direction"] = 1 if details["scoary"]["signed_score"] >= 0 else -1
+      scorer = stack.enter_context(tree.scorer(methods, **score_options))
+    if null == "phyc":
+      generator_options.setdefault("event_counts", [details["phyc"]["pairs"]])
+      if "edge_mask" in score_options: generator_options.setdefault("edge_mask", score_options["edge_mask"])
+      event_scorer = stack.enter_context(tree.scorer(methods, genotype_events=True, **score_options))
+      generator = stack.enter_context(tree.generator(second, "phyc", **generator_options))
+      draw, evaluate = generator.draw, lambda events: event_scorer(first, events)
+    elif null == "scoary":
+      generator = stack.enter_context(tree.generator(first, "permutation", **generator_options))
+      draw, evaluate = generator.draw, lambda values: scorer(values, second)
+    elif null == "goldfinder":
+      # Independent streams within a replicate use disjoint replicate indices.
+      if simulations > _size(-1).value // 2: raise ValueError("Too many paired simulations")
+      generator = stack.enter_context(tree.generator(first, "branch-events", **generator_options))
+      other = stack.enter_context(tree.generator(second, "branch-events", **generator_options))
+      history_scorer = stack.enter_context(tree.scorer(methods, ancestral=True, **score_options))
+      draw = lambda s, r: (generator.draw(s, 2*r, ancestral=True), other.draw(s, 2*r+1, ancestral=True))
+      evaluate = lambda pair: history_scorer(*pair)
+    else:
+      kind = "branch-events" if null == "treewas" else null
+      generator = stack.enter_context(tree.generator(second, kind, **generator_options))
+      draw, evaluate = generator.draw, lambda values: scorer(first, values)
+    result = resample(observed, draw, evaluate, simulations=simulations, seed=seed, tails=tails,
+                      keep_samples=keep_samples or pareto is not None, logger=tree._logger)
+    result.update(null=null, scores=details)
+    if pareto is not None: result["pareto"] = extrapolate_result(result, tails=tails, **pareto)
+    return result
+
+
+def _simphyni_test(tree, first, second, simulations, seed, keep_samples, pareto, generator_options, score_options):
+  from contextlib import ExitStack
+  cap = C.c_double()
+  _check(_analysis_library().bt_branch_outlier_cap(tree._pointer, C.byref(cap)))
+  branch_cap = generator_options.pop("branch_cap", score_options.get("branch_cap", cap.value))
+  if generator_options: raise TypeError("The SimPhyNI recipe accepts branch_cap as its generator option")
+  if "branch_cap" in score_options and score_options["branch_cap"] != branch_cap:
+    raise ValueError("Use the same branch cap for weights and simulations")
+  score_options["branch_cap"] = branch_cap
+  models = [tree.analyse("simphyni-fit", values, branch_cap=branch_cap) for values in (first, second)]
+  with ExitStack() as stack:
+    scorer = stack.enter_context(tree.scorer("simphyni", **score_options))
+    observed = scorer(first, second)
+    results = []
+    for direction, (anchor, values, model) in enumerate(((first, second, models[1]), (second, first, models[0]))):
+      generator = stack.enter_context(tree.generator(values, "binary-ctmc", model=model, branch_cap=branch_cap))
+      # Same user seed, disjoint streams for the two anchored nulls.
+      if simulations > _size(-1).value // 2: raise ValueError("Too many paired simulations")
+      result = resample(observed, lambda s, r: generator.draw(s, 2*r+direction),
+                        lambda sample: scorer(anchor, sample), simulations=simulations, seed=seed,
+                        tails="two-sided", keep_samples=keep_samples or pareto is not None, logger=tree._logger)
+      if pareto is not None: result["pareto"] = extrapolate_result(result, tails="two-sided", **pareto)
+      results.append(result)
+    output = {"null": "simphyni", "score": observed["simphyni"], "branch_cap": branch_cap,
+              "models": models, "directions": results, "p_value": max(r["p_values"][0] for r in results)}
+    if pareto is not None: output["pareto_p_value"] = max(r["pareto"]["p_values"][0] for r in results)
+    return output
+
+
+def scoary_binomial(score):
+  """Best/worst fair-binomial support probabilities, separate from the score."""
+  record = _PairScore()
+  for name in ("pairs", "supporting_minimum", "supporting_maximum"):
+    setattr(record, name, _unsigned(score[name], _size(-1).value, name))
+  best, worst = C.c_double(), C.c_double()
+  _check(_analysis_library().bt_scoary_binomial(C.byref(record), C.byref(best), C.byref(worst)))
+  return {"best": best.value, "worst": worst.value}
+
+
+def simphyni_shrinkage(effects, standard_errors, **options):
+  """Normal-mixture shrinkage with SimPhyNI's sqrt(2) grid and null prior 10.
+
+  Supply effects and positive errors across features. No automatic filtering,
+  replacement of zero errors, or random subsampling is performed. All features
+  contribute to the fit. Other score families can use this helper unchanged.
+  """
+  effects, errors = list(effects), list(standard_errors)
+  if not effects or len(effects) != len(errors) or any(not math.isfinite(x) for x in effects):
+    raise ValueError("Supply equally sized finite effects and standard errors")
+  if any(not math.isfinite(s) or s <= 0 for s in errors): raise ValueError("Standard errors must be positive and finite")
+  lo = max(min(errors) / 10, 1e-3)
+  hi = 2 * math.sqrt(max(max((b-s)*(b+s) for b, s in zip(map(abs, effects), errors)), lo*lo))
+  if not math.isfinite(hi): raise ValueError("Rescale effects and standard errors before shrinkage")
+  k = math.ceil(math.log(hi / lo) / math.log(math.sqrt(2))) + 1
+  options.setdefault("scales", [0.] + [lo * math.sqrt(2)**j for j in range(k)])
+  options.setdefault("null_weight", 10.)
+  return analyse("shrinkage", effects, predictors=errors, **options)

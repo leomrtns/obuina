@@ -47,6 +47,15 @@ with tempfile.TemporaryDirectory(prefix="obuina-common-cli-") as directory:
     for name, y, x in zip("ABCDEFGH", response, predictors)
   ))
   shared = ("--tree", tree, "--data", data)
+  for method in ('scoary', 'treewas-simultaneous', 'treewas-subsequent', 'phyc', 'evolink', 'goldfinder', 'simphyni',
+                 'pgls-association', 'phylo-logistic', 'pagel-binary'):
+    prefix = work / method
+    trait = 'value' if method == 'pgls-association' else 'binary'
+    predictor = 'predictor' if method in ('pgls-association', 'phylo-logistic') else 'binary'
+    run(method, *shared, '--trait', trait, '--predictor', predictor, '--prefix', prefix)
+    assert math.isfinite(float(summary(prefix)['score']))
+  for method in ('binary-fit', 'simphyni-fit', 'signal-dispersion'):
+    run(method, *shared, '--trait', 'binary', '--prefix', work / method)
 
   for method, flags in (
     ("brownian", ()), ("morley-bm", ()), ("ou", ("--alpha", ".4")),

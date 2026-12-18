@@ -53,7 +53,17 @@ with Tree("(((A:1,B:1):1,(C:1,D:1):1):1,((E:1,F:1):1,(G:1,H:1):1):1);") as tree:
   uncertain = run(tree.analyse, "discrete-likelihoods", likelihoods, states=[0, 1])
   assert math.isclose(discrete["log_likelihood"], uncertain["log_likelihood"])
   assert run(tree.analyse, "parsimony", states, states=[0, 1])["score"] == 1
+  alternating = {name: int(i % 2) for i, name in enumerate(names)}
+  for method in ("scoary", "treewas-simultaneous", "treewas-subsequent", "phyc", "evolink", "goldfinder", "simphyni"):
+    assert math.isfinite(run(tree.analyse, method, states, predictors=[alternating])["score"])
+  assert math.isfinite(run(tree.analyse, "pgls-association", values, predictors=[x])["score"])
+  assert math.isfinite(run(tree.analyse, "phylo-logistic", alternating, predictors=[x])["score"])
+  assert run(tree.analyse, "pagel-binary", states, predictors=[alternating])["score"] >= 0
+  for method in ("binary-fit", "simphyni-fit"):
+    assert run(tree.analyse, method, states)["gain"] > 0
   signal = run(tree.analyse, "signal-d", states, seed=0, simulations=1000, keep_samples=True)
+  assert run(tree.analyse, "signal-dispersion", states) == signal["observed"]
+  assert run(analyse, "signal-scale", [signal["observed"], signal["mean_brownian"], signal["mean_random"]]) == signal["d"]
   assert math.isfinite(signal["d"]) and len(signal["random_scores"]) == 1000
   shifts = run(tree.analyse, "shiva", values, alpha=.4, optimum_penalty=100., variance_penalty=100.)
   assert len(shifts["edge_variance"]) == len(tree.nodes)
@@ -73,6 +83,11 @@ with run(analyse, "upgma", vectors) as tree:
 clr = run(analyse, "composition-transform", (2., 4., 8.))
 assert len(clr) == 3 and abs(sum(clr)) < 1e-12
 assert run(analyse, "composition-noise", (2., 4., 8.), predictors=(2., 4., 8.)) > 0
+assert run(analyse, "resample", 3, draw=lambda seed, i: i, score=float, simulations=4)["p_values"] == [.4]
+exponential = [-math.log1p(-(i+.5)/1000) for i in range(1000)]
+tail = run(analyse, "pareto-tail", exponential, observed=12., fraction=.2)
+assert tail["p_value"] < tail["empirical_p_value"]
+assert run(analyse, "shrinkage", [0., 1., 4.], predictors=[1., 1., 1.])["mean"][0] == 0
 assert tested == set(methods())
 
 # Start with no analysis context and share the tree across concurrent callers.

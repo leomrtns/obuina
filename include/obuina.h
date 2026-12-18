@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <curupixa/tree.h>
+#include <curupixa/empirical_statistics.h>
 #include "obuina_version.h"
 #ifdef __cplusplus
 extern "C" {
@@ -13,7 +14,8 @@ extern "C" {
 /* All functions return recoverable curupixa statuses. Constructors set *out=NULL
  * on failure. Results own their arrays; free with the matching function (NULL is
  * safe). Inputs are borrowed only during a call. Independent calls are reentrant.
- * Trait arrays are indexed by stable curupixa node ID; internal entries are ignored.
+ * Trait arrays are indexed by stable curupixa node ID; internal entries are ignored
+ * unless a method explicitly accepts complete ancestral histories or edge data.
  * Callers supply arrays of at least crpx_tree_node_count(tree) elements. */
 const char *bt_version(void);
 const char *bt_status_string(crpx_status status);
@@ -140,6 +142,13 @@ typedef enum {
   BT_METHOD_DISCRETE, BT_METHOD_DISCRETE_LIKELIHOODS, BT_METHOD_PARSIMONY,
   BT_METHOD_SIGNAL_D, BT_METHOD_SHIVA, BT_METHOD_COMPOSITION_TRANSFORM,
   BT_METHOD_COMPOSITION_PIC, BT_METHOD_COMPOSITION_NOISE,
+  BT_METHOD_SCOARY, BT_METHOD_TREEWAS_SIMULTANEOUS, BT_METHOD_TREEWAS_SUBSEQUENT,
+  BT_METHOD_PHYC, BT_METHOD_EVOLINK, BT_METHOD_GOLDFINDER, BT_METHOD_SIMPHYNI,
+  BT_METHOD_PGLS_ASSOCIATION, BT_METHOD_PHYLO_LOGISTIC, BT_METHOD_PAGEL_BINARY,
+  BT_METHOD_BINARY_FIT, BT_METHOD_SIGNAL_DISPERSION, BT_METHOD_SIGNAL_SCALE,
+  BT_METHOD_RESAMPLE,
+  BT_METHOD_PARETO_TAIL, BT_METHOD_SHRINKAGE,
+  BT_METHOD_SIMPHYNI_FIT,
   BT_METHOD_COUNT
 } bt_method;
 
@@ -228,6 +237,182 @@ crpx_status bt_composition_pic(const crpx_tree *tree, const double *coordinates,
                                const double *covariate, const double *tip_noise, bt_composition_pic_result **out);
 void bt_composition_pic_free(bt_composition_pic_result *result);
 
+/* Association scores and their reference distributions are separate operations.
+ * These options never request randomisation. Arrays use original node IDs.
+ * ancestral=true means both input arrays already contain every ancestral state.
+ * Otherwise branch scores reconstruct a coherent minimum-change assignment.
+ * edge_mask excludes edges by child ID (NULL includes all). tip_weights overrides
+ * the GSC weights used by SimPhyNI. branch_cap=INFINITY preserves lengths.
+ * PQL uses fixed lambda and random_variance; no marginal likelihood is claimed. */
+typedef struct {
+  bool ancestral;
+  bool genotype_events; /* PhyC: second array contains gain indicators by edge. */
+  int scoary_direction; /* 0: strongest direction; +1: supporting; -1: opposing. */
+  const unsigned char *edge_mask;
+  const double *tip_weights;
+  double pseudocount, branch_cap, lambda, random_variance, tolerance;
+  size_t max_iterations;
+  double root_weights[4];
+} bt_association_options;
+bt_association_options bt_association_options_default(void);
+
+typedef struct {
+  size_t tips, pairs, supporting_minimum, supporting_maximum;
+  double score, signed_score, prevalence;
+} bt_pair_score;
+/* Pure score calculation: no RNG, fitted null or p-value. first is the phenotype
+ * and second the genotype. Binary tips use 0/1; NAN means missing for Scoary and
+ * SimPhyNI only. Supplied branch states for treeWAS can be fractional in [0,1].
+ * Scoary score is the largest supporting/opposing fraction unless a direction
+ * is specified (zero when no pair exists). signed_score retains its direction. */
+crpx_status bt_association_score(const crpx_tree *tree, const double *first, const double *second,
+                                bt_method method, const bt_association_options *options, bt_pair_score *out);
+typedef struct bt_association_workspace bt_association_workspace;
+/* Reuse traversal, pairing buffers and reconstruction across scores. Workspace
+ * owns its tree snapshot; each concurrent worker needs a separate workspace. */
+crpx_status bt_association_prepare(const crpx_tree *tree, bt_association_workspace **out);
+void bt_association_workspace_free(bt_association_workspace *workspace);
+crpx_status bt_association_scores(bt_association_workspace *workspace,
+                                  const double *first, const double *second,
+                                  const bt_method *methods, size_t count,
+                                  const bt_association_options *options, bt_pair_score *out);
+/* GSC weights, scaled to sum to the tip count. Internal entries are zero.
+ * branch_cap must be positive; INFINITY disables capping. No source mutation. */
+crpx_status bt_phylogenetic_weights(const crpx_tree *tree, double branch_cap, double *weights);
+
+typedef struct {
+  size_t tips, parameters, iterations;
+  double score, log_penalised_likelihood;
+  double *coefficients, *probabilities, *latent;
+} bt_logistic_result;
+crpx_status bt_phylo_logistic(const crpx_tree *tree, const double *response, const double *predictors,
+                             size_t columns, const bt_association_options *options, bt_logistic_result **out);
+void bt_logistic_free(bt_logistic_result *result);
+
+typedef struct {
+  double gain, loss, root_probability, log_likelihood;
+  unsigned flags;
+} bt_binary_model;
+/* Fit an asymmetric binary CTMC by tip likelihood with a stationary root.
+ * All tips must be 0/1 or NAN, with both states represented. */
+crpx_status bt_binary_fit(const crpx_tree *tree, const double *values,
+                          const bt_association_options *options, bt_binary_model *out);
+/* SimPhyNI's simulation parameters: marginal probability flow divided by
+ * capped parent-state exposure, with the joint MAP root state. The underlying
+ * asymmetric F81 fit uses the original branch lengths. */
+crpx_status bt_simphyni_fit(const crpx_tree *tree, const double *values,
+                           const bt_association_options *options, bt_binary_model *out);
+crpx_status bt_branch_outlier_cap(const crpx_tree *tree, double *out);
+/* Exact two-sided fair-binomial probabilities at Scoary's two extremal
+ * support pairings, sorted as best/worst (the Scoary convention). These do
+ * not bound every intermediate pairing. No simulations or multiplicity rule. */
+crpx_status bt_scoary_binomial(const bt_pair_score *score, double *best, double *worst);
+typedef struct {
+  size_t tips;
+  double score, independent_log_likelihood, dependent_log_likelihood;
+  double independent_rates[8], dependent_rates[8];
+  unsigned flags;
+} bt_pagel_result;
+/* Joint states are 00,01,10,11. Fit four independent or eight dependent rates
+ * with identical, explicitly supplied root weights. score=2*(dependent-independent).
+ * The score is a likelihood ratio, not a calibrated p-value. */
+crpx_status bt_pagel_binary(const crpx_tree *tree, const double *first, const double *second,
+                            const bt_association_options *options, bt_pagel_result *out);
+crpx_status bt_pagel_log_likelihood(const crpx_tree *tree, const double *first, const double *second,
+                                   const double rates[8], const double root_weights[4], double *out);
+
+/* D's raw dispersion and normalisation need no simulation. The two reference
+ * means in the latter can be supplied from earlier or externally generated draws. */
+crpx_status bt_signal_dispersion(const crpx_tree *tree, const size_t *states, double *out);
+crpx_status bt_signal_normalise(double observed, double mean_brownian, double mean_random, double *out);
+
+/* The resampling driver knows nothing about a particular trait or score. draw
+ * prepares ONE replicate in user_data; evaluate computes ALL requested scores
+ * on that same replicate. Every callback error aborts without an output result.
+ * Replicate indices start at zero. Independent RNG streams should be derived
+ * from seed and replicate, avoiding global RNG state and order dependence. */
+typedef crpx_status (*bt_draw_fn)(void *user_data, uint64_t seed, size_t replicate);
+typedef crpx_status (*bt_scores_fn)(void *user_data, double *scores, size_t count);
+typedef enum { BT_TAIL_UPPER, BT_TAIL_LOWER, BT_TAIL_ABSOLUTE, BT_TAIL_TWO_SIDED } bt_tail;
+typedef struct {
+  const double *observed;
+  const bt_tail *tails;
+  const double *centres; /* Optional, for absolute distances; default zero. */
+  size_t count, simulations;
+  uint64_t seed;
+  bool keep_samples;
+  bt_draw_fn draw;
+  bt_scores_fn evaluate;
+  void *user_data;
+} bt_resampling_request;
+typedef struct {
+  size_t count, simulations;
+  uint64_t seed;
+  double *observed, *mean, *standard_deviation, *p_values, *samples;
+  size_t *extreme;
+} bt_resampling_result;
+/* Inclusive empirical tails, (extreme+1)/(simulations+1); TWO_SIDED doubles
+ * the smaller tail and caps at one (extreme records that smaller count).
+ * ABSOLUTE instead tests distance from a prespecified centre. No extrapolation,
+ * automatic stopping, hidden simulations or automatic multiplicity correction.
+ * samples, when retained, is [replicate][score]. simulations must be explicit. */
+crpx_status bt_resample(const bt_resampling_request *request, bt_resampling_result **out);
+void bt_resampling_free(bt_resampling_result *result);
+typedef enum { BT_ADJUST_BONFERRONI, BT_ADJUST_HOLM, BT_ADJUST_BH, BT_ADJUST_BY } bt_adjustment;
+crpx_status bt_adjust_p_values(const double *values, size_t count, bt_adjustment method, double *adjusted);
+
+/* A prepared generator can be used independently of any test, or from draw
+ * above. It owns a tree snapshot and reference data. Each worker needs its own
+ * generator. Generated arrays contain one entry per node, including histories
+ * for CTMC/event draws. Permutations preserve the observed missing-tip mask. */
+typedef enum { BT_NULL_PERMUTE, BT_NULL_BINARY_CTMC, BT_NULL_BRANCH_EVENTS,
+               BT_NULL_BROWNIAN_THRESHOLD, BT_NULL_PHYC } bt_null_kind;
+typedef struct {
+  bt_null_kind kind;
+  bt_binary_model binary;
+  const size_t *event_counts; /* Empirical homoplasy counts, sampled uniformly. */
+  const double *root_probabilities; /* Optional root P(1), one per event count. */
+  size_t event_count;
+  double root_probability, branch_cap;
+  const unsigned char *edge_mask;
+} bt_null_options;
+typedef struct bt_null_generator bt_null_generator;
+bt_null_options bt_null_options_default(bt_null_kind kind);
+crpx_status bt_null_create(const crpx_tree *tree, const double *observed,
+                           const bt_null_options *options, bt_null_generator **out);
+crpx_status bt_null_draw(bt_null_generator *generator, uint64_t seed, size_t replicate,
+                         double *values, size_t count);
+void bt_null_free(bt_null_generator *generator);
+
+typedef struct {
+  bt_tail tail;
+  double observed, centre, fraction;
+  size_t minimum;
+} bt_tail_options;
+typedef struct {
+  crpx_pareto_tail fit;
+  double p_value, log_p_value, empirical_p_value;
+} bt_pareto_result;
+/* Optional tail model fitted to the transformed reference samples. Original
+ * empirical probability is retained. fraction is in (0,1); minimum>=20.
+ * Extrapolation is used only beyond the sampled range. TWO_SIDED requires
+ * separate upper/lower calls and twice the smaller probability, capped at one.
+ * Unsupported/degenerate tails return an error, never an invented correction. */
+crpx_status bt_pareto_extrapolate(const double *samples, size_t count,
+                                 const bt_tail_options *options, bt_pareto_result *out);
+typedef struct {
+  const double *scales;
+  size_t components, max_iterations;
+  double tolerance, null_weight;
+} bt_shrinkage_options;
+typedef crpx_shrinkage_result bt_shrinkage_result;
+/* Supply effects and their standard errors, not p-values. NULL options uses a
+ * reproducible 32-component normal grid (reported in the result). This wrapper
+ * and Curupixa share one implementation; free with bt_shrinkage_free. */
+crpx_status bt_shrinkage(const double *effects, const double *standard_errors, size_t count,
+                         const bt_shrinkage_options *options, bt_shrinkage_result **out);
+void bt_shrinkage_free(bt_shrinkage_result *result);
+
 typedef struct bt_context bt_context;
 typedef struct bt_result bt_result;
 
@@ -258,6 +443,10 @@ typedef struct {
   bt_shiva_options shiva;
   bt_composition_method transform;
   size_t reference;
+  bt_association_options association;
+  const bt_resampling_request *resampling;
+  bt_tail_options tail;
+  bt_shrinkage_options shrinkage;
 } bt_request;
 
 typedef struct {

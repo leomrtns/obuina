@@ -1,4 +1,5 @@
 # Methods and assumptions
+For bacterial GWAS scores, phylogenetic regression, correlated binary evolution and shared randomisation tests, see the [association reference](association.md). The [complete selector table](index.md#method-catalogue) maps every method to the common C/Python interface.
 [Method catalogue](index.md) · [Practical tutorial](asr-pcm-tutorial.md) · [Trees and observations](inputs.md)
 
 This reference describes the effective models and their output conventions. The [dynamic C library guide](library.md) specifies the application interface and the [continuous model tutorial](tutorial-model-comparison.md) develops a worked comparison.

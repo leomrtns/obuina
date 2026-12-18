@@ -45,6 +45,7 @@ jobs:
           cmake --build build --parallel 4
           # CMake skips the Python tests if it cannot find an interpreter.
           ctest --test-dir build -N | grep -F common_interface
+          ctest --test-dir build -N | grep -F association_workflow
           ctest --test-dir build --output-on-failure
           cmake --install build --prefix "$RUNNER_TEMP/obuina"
           "$RUNNER_TEMP/obuina/bin/obuina" --version
@@ -68,6 +69,14 @@ jobs:
             crpx_tree *tree = NULL;
             if (crpx_tree_from_newick("(A:1,B:1);", &tree, NULL) != CRPX_OK) return 1;
             int failed = crpx_tree_leaf_count(tree) != 2 || strcmp(bt_version(), BT_VERSION) != 0;
+            bt_request request;
+            failed |= bt_request_init(&request, sizeof(request), BT_METHOD_SHRINKAGE) != CRPX_OK;
+            double effects[] = {0, 1, 3}, errors[] = {1, 1, 1};
+            request.values = effects; request.value_count = 3;
+            request.predictors = errors; request.predictor_count = 3;
+            bt_result *result = NULL;
+            failed |= bt_run(NULL, &request, &result) != CRPX_OK;
+            bt_result_free(result);
             crpx_tree_free(tree);
             return failed;
           }

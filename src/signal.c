@@ -78,6 +78,55 @@ static double score(const crpx_tree *tree, size_t n, const crpx_node_id *postord
   return (double)total;
 }
 
+crpx_status bt_signal_dispersion(const crpx_tree *tree, const size_t *states, double *out)
+{
+  if (!tree || !states || !out) return CRPX_ERROR_INVALID_ARGUMENT;
+  crpx_status status = crpx_tree_validate_policy(tree,
+    CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_POSITIVE_LENGTHS);
+  if (status != CRPX_OK) return status;
+  size_t n = crpx_tree_node_count(tree);
+  if (!n || n > SIZE_MAX / sizeof(long double)) return CRPX_ERROR_OVERFLOW;
+  long double *length = calloc(n, sizeof(*length)), *weight = calloc(n, sizeof(*weight));
+  long double *values = calloc(n, sizeof(*values));
+  crpx_tree_workspace *walk = NULL;
+  if (!length || !weight || !values) { status = CRPX_ERROR_ALLOCATION; goto done; }
+  status = crpx_tree_workspace_new(CRPX_TREE_WORKSPACE_TRAVERSAL, &walk);
+  if (status == CRPX_OK) status = crpx_tree_workspace_refresh(walk, tree);
+  if (status != CRPX_OK) goto done;
+  long double maximum = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if ((crpx_node_id)i != crpx_tree_root(tree)) {
+      double edge; (void)crpx_tree_branch_length(tree, (crpx_node_id)i, &edge);
+      length[i] = edge; maximum = fmaxl(maximum, edge);
+    }
+    if (crpx_tree_first_child(tree, (crpx_node_id)i) == CRPX_NODE_NONE) {
+      if (states[i] > 1) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
+      values[i] = states[i];
+    }
+  }
+  if (!(maximum > 0)) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
+  for (size_t i = 0; i < n; ++i) length[i] /= maximum;
+  const crpx_node_id *post = crpx_tree_workspace_postorder(walk);
+  prepare_weights(tree, n, post, length, weight);
+  *out = score(tree, n, post, weight, values);
+done:
+  crpx_tree_workspace_free(walk); free(length); free(weight); free(values);
+  return status;
+}
+
+crpx_status bt_signal_normalise(double observed, double brownian, double random, double *out)
+{
+  if (!out || !isfinite(observed) || !isfinite(brownian) || !isfinite(random) ||
+      observed < 0 || brownian < 0 || random < 0) return CRPX_ERROR_INVALID_ARGUMENT;
+  double width = random - brownian;
+  if (!isfinite(width) || fabs(width) <= 32 * DBL_EPSILON * fmax(random, brownian))
+    return CRPX_ERROR_UNSUPPORTED;
+  double result = (observed - brownian) / width;
+  if (!isfinite(result)) return CRPX_ERROR_OVERFLOW;
+  *out = result;
+  return CRPX_OK;
+}
+
 /* Drawing without replacement from the counts is a uniform permutation of a
  * binary trait. This avoids shuffling a second copy of the data. */
 static void random_tips(const crpx_node_id *tips, size_t count, size_t ones, crpx_rng_stream *rng,
@@ -223,12 +272,8 @@ crpx_status bt_signal_d_run(const crpx_tree *tree, const size_t *states, size_t 
   result->mean_brownian = (double)(brownian_sum / simulations);
   result->random_p_score = (double)random_tail / (double)simulations;
   result->brownian_p_score = (double)brownian_tail / (double)simulations;
-  double width = result->mean_random - result->mean_brownian;
-  /* When the nulls coincide there is no scale with which to normalise D. */
-  if (!isfinite(width) || fabs(width) <= 32 * DBL_EPSILON * fmax(result->mean_random, result->mean_brownian)) {
-    status = CRPX_ERROR_UNSUPPORTED; goto done;
-  }
-  result->d = (result->observed - result->mean_brownian) / width;
+  status = bt_signal_normalise(result->observed, result->mean_brownian, result->mean_random, &result->d);
+  if (status != CRPX_OK) goto done;
   *out = result;
   result = NULL;
   status = CRPX_OK;

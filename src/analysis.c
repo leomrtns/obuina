@@ -39,6 +39,23 @@ static const char *const method_names[BT_METHOD_COUNT] = {
   [BT_METHOD_COMPOSITION_TRANSFORM] = "composition-transform",
   [BT_METHOD_COMPOSITION_PIC] = "composition-pic",
   [BT_METHOD_COMPOSITION_NOISE] = "composition-noise",
+  [BT_METHOD_SCOARY] = "scoary",
+  [BT_METHOD_TREEWAS_SIMULTANEOUS] = "treewas-simultaneous",
+  [BT_METHOD_TREEWAS_SUBSEQUENT] = "treewas-subsequent",
+  [BT_METHOD_PHYC] = "phyc",
+  [BT_METHOD_EVOLINK] = "evolink",
+  [BT_METHOD_GOLDFINDER] = "goldfinder",
+  [BT_METHOD_SIMPHYNI] = "simphyni",
+  [BT_METHOD_PGLS_ASSOCIATION] = "pgls-association",
+  [BT_METHOD_PHYLO_LOGISTIC] = "phylo-logistic",
+  [BT_METHOD_PAGEL_BINARY] = "pagel-binary",
+  [BT_METHOD_BINARY_FIT] = "binary-fit",
+  [BT_METHOD_SIGNAL_DISPERSION] = "signal-dispersion",
+  [BT_METHOD_SIGNAL_SCALE] = "signal-scale",
+  [BT_METHOD_RESAMPLE] = "resample",
+  [BT_METHOD_PARETO_TAIL] = "pareto-tail",
+  [BT_METHOD_SHRINKAGE] = "shrinkage",
+  [BT_METHOD_SIMPHYNI_FIT] = "simphyni-fit",
 };
 
 const char *bt_method_name(bt_method method)
@@ -63,6 +80,9 @@ crpx_status bt_request_init(bt_request *request, size_t size, bt_method method)
   *request = (bt_request){ .size = size, .method = method, .tolerance = 1e-9, .rate = 1, .lambda = NAN,
     .gaussian = { .alpha = NAN, .decay = NAN, .root = NAN, .optimum = NAN },
     .shiva = { .alpha = NAN, .optimum_penalty = NAN, .variance_penalty = NAN } };
+  request->association = bt_association_options_default();
+  request->tail = (bt_tail_options){ .tail = BT_TAIL_UPPER, .fraction = .1, .minimum = 20 };
+  request->shrinkage = (bt_shrinkage_options){ .max_iterations = 2000, .tolerance = 1e-8, .null_weight = 1 };
   return CRPX_OK;
 }
 
@@ -194,7 +214,7 @@ void bt_result_free(bt_result *result)
     case BT_METHOD_MORLEY_BM: case BT_METHOD_OU: case BT_METHOD_EARLY_BURST:
     case BT_METHOD_EHD: case BT_METHOD_REGIME_OU: bt_gaussian_free(result->data); break;
     case BT_METHOD_PGLS: bt_pgls_free(result->data); break;
-    case BT_METHOD_PGLS_LAMBDA: bt_lambda_free(result->data); break;
+    case BT_METHOD_PGLS_LAMBDA: case BT_METHOD_PGLS_ASSOCIATION: bt_lambda_free(result->data); break;
     case BT_METHOD_PIC: bt_pic_free(result->data); break;
     case BT_METHOD_DISCRETE: case BT_METHOD_DISCRETE_LIKELIHOODS: bt_discrete_free(result->data); break;
     case BT_METHOD_PARSIMONY: bt_parsimony_free(result->data); break;
@@ -208,6 +228,14 @@ void bt_result_free(bt_result *result)
       break;
     }
     case BT_METHOD_INSPECT: case BT_METHOD_COMPOSITION_NOISE: free(result->data); break;
+    case BT_METHOD_SCOARY: case BT_METHOD_TREEWAS_SIMULTANEOUS: case BT_METHOD_TREEWAS_SUBSEQUENT:
+    case BT_METHOD_PHYC: case BT_METHOD_EVOLINK: case BT_METHOD_GOLDFINDER: case BT_METHOD_SIMPHYNI:
+    case BT_METHOD_PAGEL_BINARY: case BT_METHOD_BINARY_FIT: case BT_METHOD_SIMPHYNI_FIT:
+    case BT_METHOD_SIGNAL_DISPERSION: case BT_METHOD_SIGNAL_SCALE: free(result->data); break;
+    case BT_METHOD_PHYLO_LOGISTIC: bt_logistic_free(result->data); break;
+    case BT_METHOD_RESAMPLE: bt_resampling_free(result->data); break;
+    case BT_METHOD_PARETO_TAIL: free(result->data); break;
+    case BT_METHOD_SHRINKAGE: bt_shrinkage_free(result->data); break;
     case BT_METHOD_COUNT: break;
   }
   free(result);
@@ -235,7 +263,13 @@ static void report_fit_warnings(const bt_context *context, const bt_result *resu
     case BT_METHOD_EHD: case BT_METHOD_REGIME_OU:
       flags = ((const bt_gaussian_result *)result->data)->flags;
       break;
-    case BT_METHOD_PGLS_LAMBDA: flags = ((const bt_lambda_result *)result->data)->flags; break;
+    case BT_METHOD_PGLS_LAMBDA: case BT_METHOD_PGLS_ASSOCIATION:
+      flags = ((const bt_lambda_result *)result->data)->flags; break;
+    case BT_METHOD_PAGEL_BINARY: flags = ((const bt_pagel_result *)result->data)->flags; break;
+    case BT_METHOD_BINARY_FIT: case BT_METHOD_SIMPHYNI_FIT:
+      flags = ((const bt_binary_model *)result->data)->flags; break;
+    case BT_METHOD_SHRINKAGE:
+      flags = ((const bt_shrinkage_result *)result->data)->converged ? 0 : BT_FIT_LIMIT; break;
     case BT_METHOD_SHIVA: flags = ((const bt_shiva_result *)result->data)->flags; break;
     default: return;
   }
@@ -263,7 +297,9 @@ static crpx_status run(const bt_context *context, const bt_request *r, bool *use
   const crpx_tree *tree = context ? context->tree : NULL;
   size_t nodes = bt_context_node_count(context);
   if (!tree && r->method != BT_METHOD_UPGMA && r->method != BT_METHOD_COMPOSITION_TRANSFORM &&
-      r->method != BT_METHOD_COMPOSITION_NOISE) return CRPX_ERROR_INVALID_ARGUMENT;
+      r->method != BT_METHOD_COMPOSITION_NOISE && r->method != BT_METHOD_SIGNAL_SCALE &&
+      r->method != BT_METHOD_RESAMPLE && r->method != BT_METHOD_PARETO_TAIL &&
+      r->method != BT_METHOD_SHRINKAGE) return CRPX_ERROR_INVALID_ARGUMENT;
 
   bt_result *result = calloc(1, sizeof(*result));
   if (!result) return CRPX_ERROR_ALLOCATION;
@@ -303,8 +339,8 @@ static crpx_status run(const bt_context *context, const bt_request *r, bool *use
       if (has_values(r, nodes, 1))
         BT_RUN_TYPED(bt_pgls_result, bt_pgls(tree, r->values, r->predictors, r->predictor_count, &payload));
       break;
-    case BT_METHOD_PGLS_LAMBDA:
-      if (has_values(r, nodes, 1))
+    case BT_METHOD_PGLS_LAMBDA: case BT_METHOD_PGLS_ASSOCIATION:
+      if (has_values(r, nodes, 1) && (r->method != BT_METHOD_PGLS_ASSOCIATION || r->predictor_count > 0))
         BT_RUN_TYPED(bt_lambda_result,
           bt_pgls_lambda(tree, r->values, r->predictors, r->predictor_count, r->lambda, &payload));
       break;
@@ -359,6 +395,63 @@ static crpx_status run(const bt_context *context, const bt_request *r, bool *use
       if (has_values(r, nodes, r->columns))
         BT_RUN_TYPED(bt_composition_pic_result,
           bt_composition_pic(tree, r->values, r->columns, r->covariate, r->tip_noise, &payload));
+      break;
+    case BT_METHOD_SCOARY: case BT_METHOD_TREEWAS_SIMULTANEOUS: case BT_METHOD_TREEWAS_SUBSEQUENT:
+    case BT_METHOD_PHYC: case BT_METHOD_EVOLINK: case BT_METHOD_GOLDFINDER: case BT_METHOD_SIMPHYNI: {
+      if (!has_values(r, nodes, 1) || !r->predictors || r->predictor_count != 1) break;
+      bt_pair_score *payload = malloc(sizeof(*payload));
+      result->data = payload;
+      status = payload ? bt_association_score(tree, r->values, r->predictors, r->method, &r->association, payload)
+                       : CRPX_ERROR_ALLOCATION;
+      break;
+    }
+    case BT_METHOD_PHYLO_LOGISTIC:
+      if (has_values(r, nodes, 1))
+        BT_RUN_TYPED(bt_logistic_result,
+          bt_phylo_logistic(tree, r->values, r->predictors, r->predictor_count, &r->association, &payload));
+      break;
+    case BT_METHOD_PAGEL_BINARY: {
+      if (!has_values(r, nodes, 1) || !r->predictors || r->predictor_count != 1) break;
+      bt_pagel_result *payload = malloc(sizeof(*payload));
+      result->data = payload;
+      status = payload ? bt_pagel_binary(tree, r->values, r->predictors, &r->association, payload) : CRPX_ERROR_ALLOCATION;
+      break;
+    }
+    case BT_METHOD_BINARY_FIT: case BT_METHOD_SIMPHYNI_FIT: {
+      if (!has_values(r, nodes, 1)) break;
+      bt_binary_model *payload = malloc(sizeof(*payload));
+      result->data = payload;
+      status = !payload ? CRPX_ERROR_ALLOCATION : r->method == BT_METHOD_BINARY_FIT ?
+        bt_binary_fit(tree, r->values, &r->association, payload) : bt_simphyni_fit(tree, r->values, &r->association, payload);
+      break;
+    }
+    case BT_METHOD_SIGNAL_DISPERSION: {
+      if (!r->states || r->state_count < nodes) break;
+      double *payload = malloc(sizeof(*payload));
+      result->data = payload;
+      status = payload ? bt_signal_dispersion(tree, r->states, payload) : CRPX_ERROR_ALLOCATION;
+      break;
+    }
+    case BT_METHOD_SIGNAL_SCALE: {
+      if (!r->values || r->value_count != 3) break;
+      double *payload = malloc(sizeof(*payload));
+      result->data = payload;
+      status = payload ? bt_signal_normalise(r->values[0], r->values[1], r->values[2], payload) : CRPX_ERROR_ALLOCATION;
+      break;
+    }
+    case BT_METHOD_RESAMPLE:
+      BT_RUN_TYPED(bt_resampling_result, bt_resample(r->resampling, &payload));
+      break;
+    case BT_METHOD_PARETO_TAIL: {
+      bt_pareto_result *payload = malloc(sizeof(*payload));
+      result->data = payload;
+      status = payload ? bt_pareto_extrapolate(r->values, r->value_count, &r->tail, payload) : CRPX_ERROR_ALLOCATION;
+      break;
+    }
+    case BT_METHOD_SHRINKAGE:
+      if (r->value_count == r->predictor_count)
+        BT_RUN_TYPED(bt_shrinkage_result,
+          bt_shrinkage(r->values, r->predictors, r->value_count, &r->shrinkage, &payload));
       break;
     case BT_METHOD_COUNT: break;
   }
