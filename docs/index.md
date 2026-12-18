@@ -9,9 +9,9 @@ Obuina implements ancestral state reconstruction and phylogenetic comparative me
 | Work through numerical or categorical examples | [Continuous traits](tutorial-continuous.md) · [Discrete traits](tutorial-discrete.md) |
 | Fit and compare continuous models | [Model comparison](tutorial-model-comparison.md) · [Root, covariance and model extensions](tutorial-extensions.md) |
 | Handle missing or uncertain observations | [Missing and uncertain data](missing-data-and-uncertainty.md) |
-| Work with a specialist method | [Fritz and Purvis's D](method-signal.md) · [ShiVa shifts](method-shiva.md) · [Composition analysis](tutorial-composition.md) |
+| Work with a specialist method | [Binary D and continuous dispersion](method-signal.md) · [ShiVa shifts](method-shiva.md) · [Composition analysis](tutorial-composition.md) |
 | Check published validation | [Validation report](../validation/README.md) |
-| Run bacterial association scores or shared randomisations | [Association methods, C/Python examples and statistical conventions](association.md) |
+| Combine scores, replicate generators and tail estimates | [Compatibility matrix](association.md#compatibility-matrix) · [Examples and conventions](association.md) · [Current status and open decisions](association.md#current-status-and-open-decisions) |
 ## Method catalogue
 The stable method name can be passed to `bt_method_lookup` in C or to `Tree.analyse` in Python. Run `obuina methods` or call `obuina.methods()` in Python to list the methods in an installed library. The returned method ID selects the request and its result payload. `bt_result_data` borrows the result until `bt_result_free`. See the [public header](../include/obuina.h) for complete parameter and ownership contracts.
 
@@ -33,6 +33,7 @@ The stable method name can be passed to `bt_method_lookup` in C or to `Tree.anal
 | `parsimony` | Ordered or unordered minimum-cost states | Finite alphabet; branch lengths optional | `bt_parsimony_result` | `parsimony` |
 | `signal-d` | Fritz and Purvis's D and two reference tail scores | Binary trait with both states present and positive branches | `bt_signal_result` | `signal-d` |
 | `signal-dispersion` | D's raw dispersion without simulations | Binary tips, positive branches | `double` | `signal-dispersion` |
+| `signal-squared` | Sum of squared parent–child differences after weighted upward reconstruction | Finite real tips, positive branches; no simulations or D normalisation | `double` | `signal-squared` |
 | `signal-scale` | D from observed dispersion and supplied BM/random means | Three numbers; no tree | `double` | [Association guide](association.md) |
 | `scoary` | Maximum contrasting edge-disjoint tip pairs and support extremes | Two binary traits, bifurcating tree; pairwise missing allowed | `bt_pair_score` | `scoary --predictor` |
 | `treewas-simultaneous` | Coincident-change association | Two traits; supplied histories optional | `bt_pair_score` | `treewas-simultaneous --predictor` |

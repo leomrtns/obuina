@@ -1,11 +1,13 @@
-# Phylogenetic association and shared randomisation
-Obuina separates an **observed score**, a **generator of reference data**, and a **test against those data**. You can stop after the score. You can also evaluate several scores on each generated dataset, change the generator, or supply your own callbacks. Neither R nor third-party Python packages are required to build or use these functions.
+# Scores, replicate generators and phylogenetic association
+Obuina separates a **score function**, a **replicate generator**, and a **tail-probability estimator**. Calculate the observed scores once, then apply the same score functions to each replicate. You can stop after calculating scores, substitute a generator, or evaluate many scores from one expensive draw. Neither R nor third-party Python packages are required to build or use these functions.
 
-The [method catalogue](index.md#method-catalogue) lists every method in the common API. This page gives the bacterial GWAS conventions, examples and limitations in one place. A method's name describes its statistic; the generator and tail rule describe its null hypothesis. Using a published statistic with a different generator produces a different test.
+The [score catalogue](#score-catalogue), [generator catalogue](#replicate-generator-catalogue) and [compatibility matrix](#compatibility-matrix) below describe what can be combined today. The [current status](#current-status-and-open-decisions) records the remaining design choices. The [complete method catalogue](index.md#method-catalogue) also includes reconstruction, fitting and tree operations. A score alone does not specify a null hypothesis. Using a published score with a different generator produces a different test.
+
+In C, the common request interface selects a method, while draw/evaluate callbacks connect it to `bt_resample`. In Python, the corresponding pieces are `Tree.analyse`, `Tree.generator` and `resample`. A callback extracts numerical scores from a method's result; it can call several methods or a user-defined calculation. Each score receives its own marginal tail probability. Scores may be dependent, and sharing replicates does not assume independence or automatically perform a joint hypothesis test.
 
 ![One observed dataset and one generated replicate feed the same score functions. Optional tail modelling and shrinkage follow the test.](figures/association.svg)
-## Available methods
-Every selector below works through `bt_request_init` → `bt_run` → `bt_result_data`, and through `Tree.analyse`. Set `request.values` to the phenotype and `request.predictors` to the genotype, with `predictor_count=1`. Arrays have one entry per node ID; ordinary calls read only the tips. Python accepts taxon/value mappings. All pair scores return `bt_pair_score`, including the numerical `score`, a `signed_score`, and method-specific counts. The CLI exposes these scores and fitted models; callback-based simulations and post-processing use C or Python.
+## Score catalogue
+Every selector below works through `bt_request_init` → `bt_run` → `bt_result_data`, and through `Tree.analyse`. For a pair score, set `request.values` to the phenotype and `request.predictors` to the genotype, with `predictor_count=1`. Arrays have one entry per node ID; ordinary calls read only the tips. Python accepts taxon/value mappings. All seven pair scores return `bt_pair_score`, including the numerical `score`, a `signed_score`, and method-specific counts. The CLI exposes the scores and fitted models; callback-based simulations and post-processing use C or Python.
 
 | Selector | Observed result; no randomisation | Reference recipe or interpretation |
 |---|---|---|
@@ -19,13 +21,67 @@ Every selector below works through `bt_request_init` → `bt_run` → `bt_result
 | `pgls-association` | PGLS coefficient, standard error, signed t score for the first predictor and fitted/fixed λ | Additional predictors adjust for specified covariates; analytic coefficient probabilities are also returned |
 | `phylo-logistic` | Binary logistic coefficient for the first predictor, conditional latent effects and fitted probabilities | Penalised quasi-likelihood iteration with **fixed** phylogenetic covariance scale; empirical calibration can use the shared driver [9] |
 | `pagel-binary` | Twice the log-likelihood improvement from four independent transition rates to eight dependent rates | No automatic χ² conversion; boundaries and limited information can invalidate that approximation [10] |
-| `binary-fit` | Stationary-root gain/loss CTMC ML parameters | Prepare an explicit binary CTMC generator |
-| `simphyni-fit` | Marginal-flow gain/loss rates, joint MAP root and underlying CTMC log likelihood | Prepare SimPhyNI's generator; rates differ from `binary-fit` [8] |
-| `signal-dispersion`, `signal-scale` | Raw Fritz–Purvis dispersion; normalisation using supplied reference means | Existing `signal-d` remains the complete convenience calculation [11] |
-| `resample`, `pareto-tail`, `shrinkage` | Shared empirical test, optional tail model, optional effect shrinkage | These utilities are independent of the tree and of the score's origin [12,13] |
+| `signal-dispersion` | Raw binary Fritz–Purvis dispersion, using absolute differences | Test directly against a chosen generator; no normalisation needed [11] |
+| `signal-squared` | Real-valued dispersion using squared differences and the same weighted internal means | Raw score in squared trait units; [definition and example](method-signal.md#continuous-squared-dispersion); no established D calibration |
+| `parsimony` | Minimum change cost for an arbitrary finite alphabet | Extract `score`; choose unordered or explicitly ordered states |
+| `discrete`, `discrete-likelihoods` | Equal-rates categorical likelihood | Extract `log_likelihood`; declare the alphabet and fixed/fitted rate convention |
+| Gaussian models, `pic`, `composition-pic` | Likelihoods, coefficients or contrasts | Choose a scalar or fixed-length vector from the result; see the [complete catalogue](index.md#method-catalogue) for inputs |
 
-`bt_association_prepare` and `bt_association_scores` prepare a reusable tree workspace and evaluate a vector of pair scores together. Python exposes this as `tree.scorer(methods)`. Internal histories are reconstructed once per vector call. Give each worker its own scorer and generator; independent calls can share the immutable common context. Prepared objects own tree snapshots. Free them only after their calls return. Status codes are recoverable; the common context forwards diagnostics to its caller's logger without exiting.
-## Score conventions and assumptions
+Fitting or reconstruction required to define a score belongs to the score calculation. For example, Pagel's likelihood-ratio score requires optimisation of both models for each dataset. Splitting simulation from scoring does not make that optimisation optional. `binary-fit` and `simphyni-fit` are separate helpers for preparing generator parameters. `signal-scale` normalises a supplied raw dispersion using two supplied reference means. None of these helpers generates replicates.
+
+`bt_association_prepare` and `bt_association_scores`, exposed as `tree.scorer(methods)`, share reconstruction and tree preparation across the seven pair scores from `scoary` through `simphyni`. Other scores use the general callback route; they are not accepted by that prepared scorer. Give each worker its own scorer and generator; independent calls can share the immutable common context. Prepared objects own tree snapshots. Free them only after their calls return. Status codes are recoverable; the common context forwards diagnostics to its caller's logger without exiting.
+## Replicate generator catalogue
+Choose what is randomised and what remains fixed before selecting a generator. A permutation preserves the observed multiset exactly. Sampling with replacement from the empirical distribution preserves expected frequencies, while fitted marginal sampling targets the chosen distribution. These operations answer different questions. Tree simulation introduces dependence through an evolutionary model. Missingness and dependence between columns also form part of the null hypothesis.
+
+| Generator | Current support and output | What the draw preserves or requires |
+|---|---|---|
+| `permutation` | Continuous values and any finite category alphabet encoded as numbers; tip values | Preserves the multiset of observed values and the missing-tip mask; shuffles one trait among observed tips |
+| `binary-ctmc` | Binary; coherent node history or tip values | Supplied gain/loss rates and root probability, optionally from a fitted model; state counts fluctuate |
+| `branch-events` | Binary; coherent node history or tip values | Samples an event count/root pair from an explicit homoplasy profile, then selects branches by length |
+| `brownian-threshold` | Binary; tip values | Brownian latent values are ranked to preserve the number of ones; continuous latent values are **not** exposed by this generator |
+| `phyc` | Binary gain events on edges | Fixed event count and eligible-edge mask; output is not a tip trait or a coherent state history |
+| Continuous BM, OU or other diffusion | Not exposed as a shared generator | Continuous likelihood fitting already exists; a reusable continuous simulation API remains to be added |
+| Arbitrary-K categorical CTMC | Not exposed as a shared generator | Root distribution, transition model and category vocabulary remain to be specified |
+| Empirical sampling with replacement; fitted marginal distribution | Not built in | A user draw callback can supply these; frequencies, fitting and multi-column dependence need an explicit policy |
+| Jitter/smoothed sampling; tree randomisation | Not built in | Need a noise model or a tree-generating rule, respectively |
+
+`NullGenerator.draw(seed, replicate)` returns tip mappings by default. Request histories when the score needs node states; the PhyC generator instead returns edge flags. Permutation accepts numerical category codes without assigning distances to them. A nominal score must interpret those codes as labels. There is no built-in joint row permutation of a multi-column trait matrix, although a user callback can perform it.
+## Compatibility matrix
+This is an implementation matrix, not a claim that every combination is a calibrated scientific test. **C** means continuous values, **K** an arbitrary finite categorical alphabet (including binary), and **B** binary only. Entries identify the type of the variable being generated. **—** means that the built-in output is unsuitable for this score. The generic `resample` callback route is available for every populated cell; only the named recipes described later have a convenience wrapper.
+
+| Score or score family | Tip permutation | Binary CTMC | Binary branch events | Brownian threshold | PhyC edge events |
+|---|---|---|---|---|---|
+| Binary raw dispersion | B | B | B | B | — |
+| Continuous squared dispersion | C | B | B | B | — |
+| Scoary, both treeWAS scores, Evolink, Goldfinder, SimPhyNI | B | B | B | B | — |
+| PhyC | B | B | B | B | B |
+| Pagel binary likelihood ratio | B | B | B | B | — |
+| PGLS association | C or B | B | B | B | — |
+| Phylogenetic logistic coefficient | C or B | B | B | B | — |
+| Unordered/ordered parsimony; equal-rates discrete likelihood | K | B | B | B | — |
+| Scalar Gaussian fits; a scalar summary of PIC | C | B | B | B | — |
+| Vector/compositional contrasts | — | — | — | — | — |
+
+Continuous scores can numerically accept binary draws as real numbers, as indicated by B; this does not provide a continuous evolutionary generator. In regression, a continuous predictor can be permuted while the response is fixed. PGLS needs a continuous response; logistic regression needs a binary response. Generating a binary predictor therefore fits either interface. A categorical factor with more than two levels needs an explicit design matrix and a choice of coefficient or omnibus score; that automatic adapter is absent. Vector/compositional traits similarly need a caller-supplied vector generator and scalar/vector summary, rather than independent permutation of their coordinates.
+
+Binary histories must be converted to the representation required by the score: tip scores read tips; automatic binary branch scores reconstruct from tips; `ancestral=true` uses complete supplied histories. PhyC's edge flags use `genotype_events=true`. The generator returns floating-point values; `signal-dispersion` requires integer states, so its Python callback must convert the generated binary mapping with `{name: int(value) for name, value in draw.items()}`. C callers similarly convert to a node-indexed `size_t` state array. Fractional supplied histories in $[0,1]$ are accepted by simultaneous/subsequent scores, but there is no general continuous or K-category reconstruction pipeline for them. K-state parsimony and discrete likelihood accept an explicit state alphabet; fix it across replicates even when a category is absent in a draw.
+
+Some cells can produce invalid datasets for a particular method. Constant binary simulations cannot support every fitted model; Evolink requires sufficient diversity within each phenotype subset. A callback error stops the current run. Obuina does not silently discard such draws: conditioning the generator, defining a boundary score, or changing the model requires an explicit decision. The tree, missing-data and convergence restrictions in each method's reference still apply.
+
+For **all score families**, continuous diffusion, K-state CTMC, empirical/fitted marginal sampling, jitter and tree randomisation have no built-in generator in this interface. Supplying one in a user callback makes a composition possible, but does not make it an implemented Obuina recipe. Thus the Cartesian product is not complete yet.
+## Probability estimation and optional transformations
+Once the score callback returns numerical values, their original categorical or continuous inputs no longer restrict the tail estimator.
+
+| Operation | Available to which scores? | Required input and meaning |
+|---|---|---|
+| `resample`: upper, lower, absolute or two-sided empirical tail | Any finite scalar/vector score | Observed scores, draw/evaluate callbacks, explicit replicate count; one marginal probability per score [15] |
+| `pareto-tail` / `extrapolate_result` | Any score with a suitable nondegenerate tail | Retained samples; adds a fitted tail model beyond empirical resolution [12] |
+| Holm, Bonferroni, BH, BY | A chosen family of valid probabilities | Separate multiplicity adjustment; assumptions depend on the procedure |
+| `shrinkage` | Effects with positive standard errors | Across-feature normal-mixture fit; scores or probabilities alone are insufficient [13] |
+| `signal-scale` | Binary D's supplied raw score and reference means | Affine calibration to two reference points, not a tail probability [11] |
+
+Normalised D needs two reference means because that is how its scale is defined. Its raw score can be tested against permutation alone, or another chosen reference, using the same driver as other scores. There is no exception to modular scoring here. The legacy `signal-d` wrapper simply bundles score, two generators, scale and its historical p-score conventions. Reference means may be reused only when the tree, prevalence and generation conventions are unchanged. The continuous squared score supplies no analogous established D scale.
+## Published recipes and score conventions
 ### Scoary
 Tips must be binary; missing observations are omitted pairwise. The input tree must be strictly bifurcating. A contrasting pair differs in both traits, and selected paths must not share an edge. Let $n$ be the maximum number of paths and $s_{min},s_{max}$ the extremes of supporting counts among solutions with $n$ paths. The default score is $\max(s_{max},n-s_{min})/n$, with zero when $n=0$. `scoary_direction=1` selects $s_{max}/n$ and `-1` selects $(n-s_{min})/n$. The sign of `signed_score` records the selected direction; ties choose positive support. [1,2]
 
@@ -85,6 +141,22 @@ result = tree.test_association(phenotype, genotype, methods,
 Use `null="scoary"`, `"phyc"`, `"goldfinder"` or `"simphyni"` for the corresponding recipes. SimPhyNI requires the single `"simphyni"` score. A generator can also draw from an explicitly fitted `binary-ctmc` model or a prevalence-preserving `brownian-threshold` model. All generators are callable independently of testing. Seed zero is valid. Replicate-indexed Curupixa streams avoid global RNG state; separate worker objects reproduce the same draw irrespective of call order.
 
 For a feature scan, iterate over loci and retain their scores or compact test summaries. For multiple scores on one pair, use a single vector callback as above. For multiple loci sharing the same phenotype null, create a callback which calculates all their scores from one shuffled phenotype. The driver never chooses a feature family or significance threshold for the caller. Holm, Bonferroni, BH and BY corrections are separate; BH needs the usual independence or positive-dependence justification, whereas BY accommodates arbitrary dependence at a power cost.
+
+An arbitrary-category permutation needs no one-hot expansion when the score already accepts labels. This example uses three nominal classes and two scalar scores. The generator shuffles numerical codes; the methods receive a fixed alphabet:
+```python
+with Tree("((A:1,B:1):1,(C:1,D:1):1);") as tree:
+  classes = dict(A=0, B=0, C=1, D=2)
+  def scores(draw):
+    return {
+      "changes": tree.analyse("parsimony", draw, states=[0, 1, 2])["score"],
+      "log_likelihood": tree.analyse("discrete", draw, states=[0, 1, 2],
+                                     rate=1.0)["log_likelihood"],
+    }
+  with tree.generator(classes, "permutation") as null:
+    result = resample(scores(classes), null.draw, scores,
+      simulations=10000, seed=17, tails=["lower", "upper"])
+```
+Here the rate is fixed before all score calls. The first tail asks whether fewer changes occur than under exchangeable labels; the second asks whether the fixed evolutionary model gives an unusually high likelihood under that same permutation reference. They can disagree because their scores differ. Neither is automatically a test that the fitted evolutionary model is true.
 ### C library
 [The complete C example](../examples/association.c) prepares a scorer and generator, calculates the observed scores, and sends a `BT_METHOD_RESAMPLE` request through the common dispatcher. Build it as `obuina_association_example`. The callbacks are:
 ```c
@@ -114,10 +186,48 @@ shrunk = analyse("shrinkage", effects, predictors=standard_errors,
 Shrinkage fits a centred normal mixture with a point mass at zero, using a normal observation likelihood with known standard errors [13]. The result reports the scale grid, fitted weights, posterior means/SDs, local false-sign rates, local false-discovery rates and convergence. `null_weight=1` gives unpenalised mixture fitting; `10` adds SimPhyNI's null-biased Dirichlet penalty. Caller-supplied `scales` override the default 32-point grid. `simphyni_shrinkage` provides the upstream square-root-of-two grid and null penalty 10, without implicit feature subsampling or replacing zero errors.
 
 **Shrinkage is an effect calculation, not a p-value adjustment.** A scalar score or p-value alone is insufficient. For a SimPhyNI-style working analysis, an effect can be the observed weighted log odds minus a specified null mean, with null SD used as its working uncertainty; retain the chosen anchored direction and explain that approximation. Null SD is not universally an estimator's standard error. Correlated genomic features, uncertain error estimates and mixture estimation affect interpretation of local error rates. Degenerate zero-SD features need an explicit policy and are rejected rather than silently assigned a positive error. Global frequentist multiplicity corrections remain separate.
+## Current status and open decisions
+This section records the present design and the choices to resolve next. The goal is to explore combinations beyond named published pipelines while reusing expensive replicates. The score, the mechanism generating reference data and the tail rule must remain independently selectable. A published recipe is one documented combination of these pieces.
+### What works now
+The catalogues and matrix above describe implemented components. `signal-squared` adds a real-valued raw dispersion to the common C, Python and CLI interfaces. It reuses binary D's weighted upward reconstruction and squares each parent–child difference. Binary D and its historical p-scores retain their definitions. No K-category dispersion, new simulation family, automatic category reduction or jitter procedure has been added with this score.
+
+The driver calls the draw function once per replicate, then evaluates the entire requested score vector. Its separate tail estimates are the same calculations one would obtain by testing each score separately with those exact draws. Sharing draws preserves their dependence and saves generation time. It does not select the best score, combine probabilities or adjust for examining many scores. A later joint test could use a prespecified aggregate statistic and the corresponding replicate vectors, with its own calibration; no automatic joint test is implemented.
+
+There are two levels of reuse. The prepared pair scorer shares reconstruction and GSC weights where appropriate. General `Tree.analyse` callbacks can combine all other scores, but each call may repeat tree preparation or fitting. In particular, continuous dispersion currently prepares its weights on each call. A general prepared score workspace is future performance work, not a requirement for combining scores today. Cache only quantities that remain fixed under the chosen generator; changes to the tree, trait mask or fitted quantities can invalidate them.
+
+The tail slot has built-in empirical rules and separate Pareto post-processing. A caller can implement another estimator from retained samples; the driver does not currently accept an arbitrary tail-estimator callback. Pareto extrapolation adds distributional assumptions. Effect shrinkage is another operation, requiring effects and uncertainties across features rather than just a score's p-value.
+### Categorical representations and category reduction
+An arbitrary number of categories should be supported without assuming an order. This is already possible for permutation, unordered parsimony and equal-rates discrete likelihood, within available memory. It remains open for the new dispersion family and for shared evolutionary simulation. Encoding nominal classes as the numbers 0, 1, 2 and then applying squared real-valued differences would impose arbitrary distances and is not an acceptable general nominal score.
+
+One-hot vectors are one possible mathematical definition, not a required storage format. A proposed nominal extension would propagate weighted category-frequency vectors up the tree and sum half their L1 distances across edges. For two categories this equals the existing absolute binary dispersion exactly. A different proposal, half the squared Euclidean distance, reduces to `signal-squared` for binary 0/1 input. These are distinct scores; neither K-category extension is implemented or selected as the default.
+
+| Alternative to dense one-hot storage or coding | When it helps; choice still needed |
+|---|---|
+| Integer labels with unordered transition costs | Already sufficient for parsimony and CTMC likelihood; avoids imposing numerical category distances |
+| Sparse category-frequency maps | Can represent the same propagated vectors with less memory when few categories occur locally; mixtures may become dense near the root |
+| Regular-simplex coordinates in K−1 dimensions | With the appropriate scaling, preserve one-hot Euclidean distances; do not generally preserve L1 distances after rotation |
+| A justified category-distance or transition-cost matrix | Encodes biological similarity; arbitrary custom costs and their associated score/reconstruction need implementation |
+| Ordered numeric or contrast coding | Appropriate only when order, spacing or the regression contrast is substantively defined |
+
+No encoding is universally better. One-hot or equivalent simplex geometry treats all distinct nominal categories equally; a biological cost matrix can express more information when justified. CLR/ILR methods elsewhere in Obuina concern positive compositions and their log ratios, not an automatic replacement for nominal category labels.
+
+Category reduction can be an optional preprocessing step when K is large. Merging rare classes, grouping by external biology and learning groups from the data make different claims. A future implementation should retain the original-to-reduced mapping and report the rule, counts and resulting alphabet. No default threshold or grouping algorithm has been chosen. Prefer a grouping fixed independently of the tested association; if grouping uses the tested data adaptively, the calibration must account for that selection, potentially repeating it within every replicate. Reducing K changes the question and should never happen silently.
+### Ways to generate replicates
+Permutation conditions on the observed multiset. Sampling with replacement from the empirical distribution is a different operation: repeated values can disappear or multiply, and category counts fluctuate [19]. Sampling from a fitted marginal distribution permits values absent from the sample. Exact simulation from a specified distribution still depends on that distribution being a suitable null; estimating its parameters adds uncertainty. A bootstrap sample is not automatically a null replicate for an association test. The caller must specify which association is broken and which variation is preserved.
+
+For continuous traits, adding noise before permutation or drawing from a smoothed empirical distribution requires a kernel or measurement-error model and a scale. It changes the observed-value distribution and the test's conditioning. The order of smoothing, fitting and shuffling matters. These procedures are candidates, with no chosen bandwidth, kernel, fitting method or default. For multiple traits, resampling complete rows preserves their dependence; sampling columns independently destroys it. Restricted permutations within groups and residual permutations are further possibilities, not built-in options.
+
+Continuous tree simulation needs a root convention, evolutionary parameters and any cross-trait covariance. K-category simulation needs a declared alphabet, root distribution and transition model. Preserving observed category counts would additionally require a conditional procedure; ordinary CTMC draws do not preserve them. The existing thresholded Brownian generator addresses the binary fixed-prevalence case only. A future tree-randomisation generator would also need to say whether topology, branch lengths or tip placement changes and rebuild affected score workspaces.
+
+For a fitted null, state which parameters are estimated once from the observations, which are supplied, and which quantities must be refitted for every score calculation. Failed or constant replicates require an explicit policy before simulation. Silently rejecting them changes the null distribution. These decisions apply across score families and should be recorded with the seed, number of draws, tails, preprocessing and software revisions.
+### What to decide next
+First define the supported observation forms: scalar real values, nominal labels with an explicit K-state alphabet, optional ordered states, and complete histories where needed. Missingness, multiple columns and category mappings must be part of that contract. Then choose which missing generator to implement first and its root/parameter conventions. Continuous BM and an equal-rates K-state CTMC would connect existing scores to new tree simulations, but that priority and those defaults have not yet been agreed.
+
+The next methodological decision for dispersion is its nominal distance: absolute frequency differences, squared frequency differences or a justified alternative. It can be made independently of the generator decision. Validation should include label-renaming invariance, exact small-tree cases and calibration under the chosen nulls. To compare conclusions, hold the generator fixed while comparing scores, then hold a score fixed while changing generators. Different scores can detect different departures; different generators can change the null hypothesis itself. More combinations do not by themselves demonstrate better inference.
 ## Deliberate scope and validation
 We did not add Coinfinder's association/frequency test (its D statistic is already present), a full SEER/pyseer regression suite, graph-search pipelines, burden tests or joint genomic prediction. These were excluded by scope, not hidden behind unsupported selectors. Scoary's prefilters, treeWAS's terminal-only statistic, Evolink's outlier/classification workflows, Goldfinder's graph/report pipeline, SimPhyNI's Snakemake pipeline and full phylogenetic logistic covariance estimation are also outside the native methods described above. Obuina and Itauba remain independent: tree-aware scores belong here, while reusable Pareto and normal-mixture numerics live in Curupixa's portable `core`. [1–10,16–18]
 
-The standard tests use no external software: exhaustive enumeration of all 256 pairs of four-tip binary patterns checks Scoary's maximum paths and support extremes against an independent path-subset search. Other tests cover exact branch scores, Faith/GSC examples, analytic tiny-tree likelihoods, raw-D consistency, shared-draw callback counts, failure retention, missing masks, zero-rate CTMCs, reproducible generators, multiplicity calculations and independent-worker concurrency. Curupixa tests compare exponential/finite-endpoint Pareto probabilities and normal-mixture posteriors against independent formulae. These tests establish implementation checks, not GWAS type-I-error calibration or equivalence to every upstream pipeline. Numerical model recovery and large published bacterial datasets remain necessary before scientific performance claims.
+The standard tests use no external software: exhaustive enumeration of all 256 pairs of four-tip binary patterns checks Scoary's maximum paths and support extremes against an independent path-subset search. Other tests cover exact branch scores, Faith/GSC examples, analytic tiny-tree likelihoods, raw-D consistency, shared-draw callback counts, failure retention, missing masks, zero-rate CTMCs, reproducible generators, multiplicity calculations and independent-worker concurrency. Squared dispersion is checked against hand calculations, all 24 placements of four real values, translation/scaling identities and extreme numerical inputs; its permutation example checks the independent tail counts. Curupixa tests compare exponential/finite-endpoint Pareto probabilities and normal-mixture posteriors against independent formulae. These tests establish implementation checks, not GWAS type-I-error calibration or equivalence to every upstream pipeline. Numerical model recovery and large published bacterial datasets remain necessary before scientific performance claims.
 ## References
 1. Brynildsrud et al. (2016). Rapid scoring of genes in microbial pan-genome-wide association studies with Scoary. *Genome Biology*. doi:[10.1186/s13059-016-1108-8](https://doi.org/10.1186/s13059-016-1108-8).
 2. Scoary2 (2024). *Genome Biology*. doi:[10.1186/s13059-024-03233-7](https://doi.org/10.1186/s13059-024-03233-7). Reference implementation: [revision 2c693224](https://github.com/MrTomRod/scoary-2/tree/2c693224b8e8821a5aced8ed4e46a66ef1ff725f).
@@ -137,4 +247,5 @@ The standard tests use no external software: exhaustive enumeration of all 256 p
 16. Whelan et al. (2020). Coinfinder. *Microbial Genomics*. doi:[10.1099/mgen.0.000338](https://doi.org/10.1099/mgen.0.000338).
 17. Lees et al. (2016). Sequence element enrichment analysis to determine the genetic basis of bacterial phenotypes. *Nature Communications*. doi:[10.1038/ncomms12797](https://doi.org/10.1038/ncomms12797).
 18. Lees et al. (2018). pyseer: a comprehensive tool for microbial pangenome-wide association studies. *Bioinformatics*. doi:[10.1093/bioinformatics/bty539](https://doi.org/10.1093/bioinformatics/bty539).
+19. Efron (1979). Bootstrap methods: another look at the jackknife. *The Annals of Statistics* 7:1–26. doi:[10.1214/aos/1176344552](https://doi.org/10.1214/aos/1176344552).
 <!-- SPDX-License-Identifier: MIT -->

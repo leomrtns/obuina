@@ -53,7 +53,7 @@ static void usage(FILE *stream)
     "  discrete, parsimony, pic, pgls, pgls-lambda, signal-d, shiva,\n"
     "  scoary, treewas-simultaneous, treewas-subsequent, phyc, evolink,\n"
     "  goldfinder, simphyni, pgls-association, phylo-logistic, pagel-binary,\n"
-    "  binary-fit, simphyni-fit, signal-dispersion\n"
+    "  binary-fit, simphyni-fit, signal-dispersion, signal-squared\n"
     "  --tree FILE       Newick tree (required except upgma)\n"
     "  --data FILE       Tab-separated metadata, header includes taxon\n"
     "  --trait COLUMN    Trait column (default: value)\n"
@@ -354,7 +354,8 @@ static unsigned method_options(bt_method method)
     [BT_METHOD_PAGEL_BINARY] = CLI_PREDICTORS | CLI_REQUIRE_PREDICTORS,
     [BT_METHOD_BINARY_FIT] = CLI_BASIC,
     [BT_METHOD_SIMPHYNI_FIT] = CLI_BASIC,
-    [BT_METHOD_SIGNAL_DISPERSION] = CLI_BASIC
+    [BT_METHOD_SIGNAL_DISPERSION] = CLI_BASIC,
+    [BT_METHOD_SIGNAL_SQUARED] = CLI_BASIC
   };
   return (unsigned)method < BT_METHOD_COUNT ? supported[method] : 0;
 }
@@ -839,7 +840,8 @@ static bool write_fit(const cli_inputs *input, const options *opt, const cli_tra
   if (lambda) fprintf(summary, "lambda\t%.17g\nlambda_fitted\t%d\nflags\t%u\n",
                       lambda->lambda, !!isnan(opt->lambda), lambda->flags);
   if (pic) fprintf(summary, "contrasts\t%zu\n", pic->count);
-  if (method == BT_METHOD_SIGNAL_DISPERSION) fprintf(summary, "observed_score\t%.17g\n", *(const double *)fit);
+  if (method == BT_METHOD_SIGNAL_DISPERSION || method == BT_METHOD_SIGNAL_SQUARED)
+    fprintf(summary, "observed_score\t%.17g\n", *(const double *)fit);
   if (method >= BT_METHOD_SCOARY && method <= BT_METHOD_SIMPHYNI) {
     const bt_pair_score *pair = fit;
     fprintf(summary, "score\t%.17g\nsigned_score\t%.17g\npairs\t%zu\nsupporting_minimum\t%zu\n"

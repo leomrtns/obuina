@@ -118,6 +118,42 @@ with Tree('((A:1,B:2):3,(C:4,D:5):6);') as tree:
   with tree.scorer('simphyni') as scorer:
     rejects(lambda: scorer(first, dict(second, D=3)))
 
+# Continuous dispersion composes with the existing generator and driver. On
+# this equal-edge tree the two child means and root have a closed-form score;
+# enumerate every placement independently before testing sampled replicates.
+with Tree('((A:1,B:1):1,(C:1,D:1):1);') as tree:
+  values = dict(zip('ABCD', (-2., .5, 3., 7.)))
+  def expected_squared(sample):
+    a, b, c, d = (sample[name] for name in 'ABCD')
+    return (a-b)**2/2 + (c-d)**2/2 + (a+b-c-d)**2/8
+
+  for placement in itertools.permutations(values.values()):
+    sample = dict(zip('ABCD', placement))
+    close(tree.analyse('signal-squared', sample), expected_squared(sample))
+
+  def scores(sample):
+    return {'dispersion': tree.analyse('signal-squared', sample),
+            'negative_dispersion': -tree.analyse('signal-squared', sample)}
+
+  with tree.generator(values, 'permutation') as generator:
+    result = resample(scores(values), generator.draw, scores, simulations=47, seed=29,
+                      tails=['lower', 'upper'], keep_samples=True)
+    expected = []
+    for i in range(47):
+      sample = generator.draw(29, i)
+      assert sorted(sample.values()) == sorted(values.values())
+      expected.append(expected_squared(sample))
+    for row, value in zip(result['samples'], expected):
+      close(row[0], value)
+      close(row[1], -value)
+    # Opposite signs and tails describe the same event, even for perfectly
+    # dependent scores. The driver estimates marginal probabilities separately.
+    assert result['p_values'][0] == result['p_values'][1]
+    count = sum(value <= expected_squared(values) for value in expected)
+    close(result['p_values'][0], (count+1)/48)
+  close(tree.analyse('signal-squared', dict.fromkeys('ABCD', 9.)), 0)
+  rejects(lambda: tree.analyse('signal-squared', dict(values, A=None), allow_missing=True))
+
 # Every callback invocation is visible, including the order within a replicate.
 events = []
 def draw(seed, i):

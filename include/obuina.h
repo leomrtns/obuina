@@ -149,6 +149,7 @@ typedef enum {
   BT_METHOD_RESAMPLE,
   BT_METHOD_PARETO_TAIL, BT_METHOD_SHRINKAGE,
   BT_METHOD_SIMPHYNI_FIT,
+  BT_METHOD_SIGNAL_SQUARED,
   BT_METHOD_COUNT
 } bt_method;
 
@@ -324,6 +325,13 @@ crpx_status bt_pagel_log_likelihood(const crpx_tree *tree, const double *first, 
 /* D's raw dispersion and normalisation need no simulation. The two reference
  * means in the latter can be supplied from earlier or externally generated draws. */
 crpx_status bt_signal_dispersion(const crpx_tree *tree, const size_t *states, double *out);
+/* Continuous extension: sum squared parent-child differences after the same
+ * effective-length-weighted upward means used by binary dispersion. Requires
+ * finite real values at every tip and positive finite edges; internal entries
+ * are ignored. Constant traits return zero. No simulations, D normalisation or
+ * division of squared differences by edge length. Result is in squared trait
+ * units. Output is unchanged on failure, including unrepresentable results. */
+crpx_status bt_signal_squared(const crpx_tree *tree, const double *values, double *out);
 crpx_status bt_signal_normalise(double observed, double mean_brownian, double mean_random, double *out);
 
 /* The resampling driver knows nothing about a particular trait or score. draw

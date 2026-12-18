@@ -59,10 +59,11 @@ static void prepare_weights(const crpx_tree *tree, size_t n, const crpx_node_id 
   }
 }
 
-/* Pass a weighted state up every internal node and accumulate the absolute
- * changes on its child edges. A unary node has weight one and zero change. */
-static double score(const crpx_tree *tree, size_t n, const crpx_node_id *postorder,
-                    const long double *weight, long double *values)
+/* Both scores use the same upward weighted means. The continuous extension
+ * sums squared changes; binary D retains absolute changes and its existing
+ * arithmetic. A unary node has weight one and contributes zero. */
+static long double score(const crpx_tree *tree, size_t n, const crpx_node_id *postorder,
+                         const long double *weight, long double *values, bool squared)
 {
   long double total = 0;
   for (size_t i = 0; i < n; ++i) {
@@ -72,15 +73,20 @@ static double score(const crpx_tree *tree, size_t n, const crpx_node_id *postord
     for (crpx_node_id c = child; c != CRPX_NODE_NONE; c = crpx_tree_next_sibling(tree, c))
       estimate += weight[c] * values[c];
     values[node] = estimate;
-    for (crpx_node_id c = child; c != CRPX_NODE_NONE; c = crpx_tree_next_sibling(tree, c))
-      total += fabsl(values[c] - estimate);
+    for (crpx_node_id c = child; c != CRPX_NODE_NONE; c = crpx_tree_next_sibling(tree, c)) {
+      long double difference = values[c] - estimate;
+      total += squared ? difference * difference : fabsl(difference);
+    }
   }
-  return (double)total;
+  return total;
 }
 
-crpx_status bt_signal_dispersion(const crpx_tree *tree, const size_t *states, double *out)
+/* Shared preparation for the two standalone scores. Exactly one input array
+ * is supplied by the wrappers below; no reference distribution is generated. */
+static crpx_status dispersion(const crpx_tree *tree, const size_t *states,
+                              const double *observations, double *out)
 {
-  if (!tree || !states || !out) return CRPX_ERROR_INVALID_ARGUMENT;
+  if (!tree || (!states && !observations) || !out) return CRPX_ERROR_INVALID_ARGUMENT;
   crpx_status status = crpx_tree_validate_policy(tree,
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_POSITIVE_LENGTHS);
   if (status != CRPX_OK) return status;
@@ -100,18 +106,59 @@ crpx_status bt_signal_dispersion(const crpx_tree *tree, const size_t *states, do
       length[i] = edge; maximum = fmaxl(maximum, edge);
     }
     if (crpx_tree_first_child(tree, (crpx_node_id)i) == CRPX_NODE_NONE) {
-      if (states[i] > 1) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
-      values[i] = states[i];
+      if (observations) {
+        if (!isfinite(observations[i])) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
+        values[i] = observations[i];
+      } else {
+        if (states[i] > 1) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
+        values[i] = states[i];
+      }
     }
   }
   if (!(maximum > 0)) { status = CRPX_ERROR_INVALID_ARGUMENT; goto done; }
-  for (size_t i = 0; i < n; ++i) length[i] /= maximum;
+  for (size_t i = 0; i < n; ++i) {
+    length[i] /= maximum;
+    if ((crpx_node_id)i != crpx_tree_root(tree) && !(length[i] > 0)) {
+      status = CRPX_ERROR_OVERFLOW; goto done;
+    }
+  }
+  long double scale = 1;
+  if (observations) {
+    /* Translation leaves all edge differences unchanged. Centre before the
+     * weighted sums so even huge constant traits give exactly zero. Scaling
+     * bounds intermediate squares; restore squared measurement units below. */
+    long double origin = 0, largest = 0;
+    bool found = false;
+    for (size_t i = 0; i < n; ++i) if (crpx_tree_first_child(tree, (crpx_node_id)i) == CRPX_NODE_NONE) {
+      if (!found) { origin = values[i]; found = true; }
+      values[i] -= origin;
+      largest = fmaxl(largest, fabsl(values[i]));
+    }
+    if (!isfinite(largest)) { status = CRPX_ERROR_OVERFLOW; goto done; }
+    if (largest > 0) scale = largest;
+    for (size_t i = 0; i < n; ++i) values[i] /= scale;
+  }
   const crpx_node_id *post = crpx_tree_workspace_postorder(walk);
   prepare_weights(tree, n, post, length, weight);
-  *out = score(tree, n, post, weight, values);
+  long double raw = score(tree, n, post, weight, values, observations != NULL);
+  bool positive = raw > 0;
+  if (observations) raw = (raw * scale) * scale;
+  double result = (double)raw;
+  if (!isfinite(result) || (positive && result == 0)) { status = CRPX_ERROR_OVERFLOW; goto done; }
+  *out = result;
 done:
   crpx_tree_workspace_free(walk); free(length); free(weight); free(values);
   return status;
+}
+
+crpx_status bt_signal_dispersion(const crpx_tree *tree, const size_t *states, double *out)
+{
+  return dispersion(tree, states, NULL, out);
+}
+
+crpx_status bt_signal_squared(const crpx_tree *tree, const double *values, double *out)
+{
+  return dispersion(tree, NULL, values, out);
 }
 
 crpx_status bt_signal_normalise(double observed, double brownian, double random, double *out)
@@ -240,7 +287,7 @@ crpx_status bt_signal_d_run(const crpx_tree *tree, const size_t *states, size_t 
   result->ones = ones;
   result->seed = seed;
   result->simulations = simulations;
-  result->observed = score(tree, n, postorder, weight, values);
+  result->observed = (double)score(tree, n, postorder, weight, values, false);
   if (keep_samples) {
     result->random_scores = malloc(simulations * sizeof(double));
     result->brownian_scores = malloc(simulations * sizeof(double));
@@ -256,9 +303,9 @@ crpx_status bt_signal_d_run(const crpx_tree *tree, const size_t *states, size_t 
   double spare = 0;
   for (size_t rep = 0; rep < simulations; ++rep) {
     random_tips(tips, count, ones, &random_stream, values);
-    double random = score(tree, n, postorder, weight, values);
+    double random = (double)score(tree, n, postorder, weight, values, false);
     brownian_tips(tree, n, preorder, tips, count, ones, step, &brownian_stream, &has_spare, &spare, ranks, values);
-    double brownian = score(tree, n, postorder, weight, values);
+    double brownian = (double)score(tree, n, postorder, weight, values, false);
     random_sum += random;
     brownian_sum += brownian;
     random_tail += random < result->observed;

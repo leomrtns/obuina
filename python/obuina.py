@@ -742,7 +742,8 @@ def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type
            "composition-noise": C.c_double, "pgls-association": _Lambda,
            "phylo-logistic": _Logistic, "pagel-binary": _Pagel, "binary-fit": _BinaryModel,
            "simphyni-fit": _BinaryModel,
-           "signal-dispersion": C.c_double, "signal-scale": C.c_double, "resample": _Resampling,
+           "signal-dispersion": C.c_double, "signal-squared": C.c_double,
+           "signal-scale": C.c_double, "resample": _Resampling,
            "pareto-tail": _Pareto, "shrinkage": _Shrinkage, **{name: _PairScore for name in _pair_methods}}
   fit = C.cast(payload, C.POINTER(_Gaussian if method in _gaussian_methods else types[method])).contents
   if method == "brownian":
@@ -778,7 +779,7 @@ def _analysis_result(lib, result, tree, kind, method, labels, sources, tree_type
                  "coefficient_p_values": list(fit.coefficient_p_values[:fit.fit.parameters])})
     if method == "pgls-association": data["score"] = fit.t_scores[1]
     return data
-  if method in {"composition-noise", "signal-dispersion", "signal-scale"}:
+  if method in {"composition-noise", "signal-dispersion", "signal-squared", "signal-scale"}:
     return fit.value
   if method == "composition-transform":
     return list(fit.values[:fit.count])

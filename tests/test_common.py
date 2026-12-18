@@ -63,6 +63,7 @@ with Tree("(((A:1,B:1):1,(C:1,D:1):1):1,((E:1,F:1):1,(G:1,H:1):1):1);") as tree:
     assert run(tree.analyse, method, states)["gain"] > 0
   signal = run(tree.analyse, "signal-d", states, seed=0, simulations=1000, keep_samples=True)
   assert run(tree.analyse, "signal-dispersion", states) == signal["observed"]
+  assert run(tree.analyse, "signal-squared", values) > 0
   assert run(analyse, "signal-scale", [signal["observed"], signal["mean_brownian"], signal["mean_random"]]) == signal["d"]
   assert math.isfinite(signal["d"]) and len(signal["random_scores"]) == 1000
   shifts = run(tree.analyse, "shiva", values, alpha=.4, optimum_penalty=100., variance_penalty=100.)

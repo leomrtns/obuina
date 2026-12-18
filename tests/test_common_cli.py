@@ -57,6 +57,16 @@ with tempfile.TemporaryDirectory(prefix="obuina-common-cli-") as directory:
   for method in ('binary-fit', 'simphyni-fit', 'signal-dispersion'):
     run(method, *shared, '--trait', 'binary', '--prefix', work / method)
 
+  # An unequal-edge two-tip tree has weighted mean 3 and squared score
+  # (2-3)^2 + (6-3)^2 = 10. Check the public command and output schema.
+  tiny_tree, tiny_data = work / 'tiny.nwk', work / 'tiny.tsv'
+  tiny_tree.write_text('(A:1,B:3);')
+  tiny_data.write_text('taxon\tvalue\nA\t2\nB\t6\n')
+  run('signal-squared', '--tree', tiny_tree, '--data', tiny_data, '--prefix', work / 'squared')
+  assert float(summary(work / 'squared')['observed_score']) == 10
+  run('signal-squared', *shared, '--trait', 'partial', '--missing', 'estimate', success=False)
+  run('signal-squared', *shared, '--simulations', '10', success=False)
+
   for method, flags in (
     ("brownian", ()), ("morley-bm", ()), ("ou", ("--alpha", ".4")),
     ("early-burst", ("--decay", ".2")), ("ehd", ("--alpha", ".4", "--decay", ".2")),

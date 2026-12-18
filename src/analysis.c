@@ -51,6 +51,7 @@ static const char *const method_names[BT_METHOD_COUNT] = {
   [BT_METHOD_PAGEL_BINARY] = "pagel-binary",
   [BT_METHOD_BINARY_FIT] = "binary-fit",
   [BT_METHOD_SIGNAL_DISPERSION] = "signal-dispersion",
+  [BT_METHOD_SIGNAL_SQUARED] = "signal-squared",
   [BT_METHOD_SIGNAL_SCALE] = "signal-scale",
   [BT_METHOD_RESAMPLE] = "resample",
   [BT_METHOD_PARETO_TAIL] = "pareto-tail",
@@ -231,7 +232,8 @@ void bt_result_free(bt_result *result)
     case BT_METHOD_SCOARY: case BT_METHOD_TREEWAS_SIMULTANEOUS: case BT_METHOD_TREEWAS_SUBSEQUENT:
     case BT_METHOD_PHYC: case BT_METHOD_EVOLINK: case BT_METHOD_GOLDFINDER: case BT_METHOD_SIMPHYNI:
     case BT_METHOD_PAGEL_BINARY: case BT_METHOD_BINARY_FIT: case BT_METHOD_SIMPHYNI_FIT:
-    case BT_METHOD_SIGNAL_DISPERSION: case BT_METHOD_SIGNAL_SCALE: free(result->data); break;
+    case BT_METHOD_SIGNAL_DISPERSION: case BT_METHOD_SIGNAL_SCALE: case BT_METHOD_SIGNAL_SQUARED:
+      free(result->data); break;
     case BT_METHOD_PHYLO_LOGISTIC: bt_logistic_free(result->data); break;
     case BT_METHOD_RESAMPLE: bt_resampling_free(result->data); break;
     case BT_METHOD_PARETO_TAIL: free(result->data); break;
@@ -437,6 +439,13 @@ static crpx_status run(const bt_context *context, const bt_request *r, bool *use
       double *payload = malloc(sizeof(*payload));
       result->data = payload;
       status = payload ? bt_signal_normalise(r->values[0], r->values[1], r->values[2], payload) : CRPX_ERROR_ALLOCATION;
+      break;
+    }
+    case BT_METHOD_SIGNAL_SQUARED: {
+      if (!has_values(r, nodes, 1)) break;
+      double *payload = malloc(sizeof(*payload));
+      result->data = payload;
+      status = payload ? bt_signal_squared(tree, r->values, payload) : CRPX_ERROR_ALLOCATION;
       break;
     }
     case BT_METHOD_RESAMPLE:
