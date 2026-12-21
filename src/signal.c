@@ -87,7 +87,7 @@ static crpx_status dispersion(const crpx_tree *tree, const size_t *states,
                               const double *observations, double *out)
 {
   if (!tree || (!states && !observations) || !out) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree,
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_POSITIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   size_t n = crpx_tree_node_count(tree);
@@ -222,7 +222,7 @@ crpx_status bt_signal_d_run(const crpx_tree *tree, const size_t *states, size_t 
   if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
   *out = NULL;
   if (!tree || !states) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree,
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_POSITIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   size_t n = crpx_tree_node_count(tree), count = crpx_tree_leaf_count(tree);

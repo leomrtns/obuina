@@ -156,11 +156,16 @@ crpx_status bt_context_create_with_logger(const crpx_tree *tree, bt_log_fn log, 
   if (!context) return report_error(log, user_data, "create analysis context", CRPX_ERROR_ALLOCATION, NULL);
   upstream_error error = {0};
   capture_begin(&error, log);
-  crpx_status status = tree ? crpx_tree_clone(tree, &context->tree) : CRPX_OK;
+  /* Node-indexed requests must refer to this exact orientation. Prepare an
+   * unrooted tree before constructing arrays, rather than rerooting secretly. */
+  crpx_status status = tree ? crpx_tree_require_rooted(tree) : CRPX_OK;
+  if (status == CRPX_OK && tree) status = crpx_tree_clone(tree, &context->tree);
   capture_end(&error, log);
   if (status != CRPX_OK) {
     bt_context_free(context);
-    return report_error(log, user_data, "create analysis context", status, &error);
+    return report_error(log, user_data,
+      tree && !crpx_tree_is_rooted(tree) ? "prepare tree with bt_tree_prepare_rooted before creating context" :
+      "create analysis context", status, &error);
   }
   context->log = log;
   context->user_data = user_data;

@@ -230,9 +230,47 @@ static void test_upgma(void)
   assert(bt_tree_upgma(names, 1, 2, data, &tree) == CRPX_ERROR_INVALID_ARGUMENT && !tree);
 }
 
+static void root_warning(bt_log_level level, const char *message, void *data)
+{
+  assert(level == BT_LOG_WARNING && strstr(message, "minimum root-to-tip variance"));
+  ++*(size_t *)data;
+}
+
+static void test_logical_root(void)
+{
+  crpx_tree *input = NULL, *prepared = NULL;
+  assert(crpx_tree_from_newick("[&U](A:1,B:2,C:3);", &input, NULL) == CRPX_OK);
+  assert(!crpx_tree_is_rooted(input));
+  bt_context *context = NULL;
+  assert(bt_context_create(input, &context) != CRPX_OK && !context);
+  size_t warnings = 0;
+  assert(bt_tree_prepare_rooted(input, root_warning, &warnings, &prepared) == CRPX_OK);
+  assert(warnings == 1 && crpx_tree_is_rooted(prepared) && !crpx_tree_is_rooted(input));
+  assert(crpx_tree_node_count(input) == 4 && crpx_tree_node_count(prepared) == 5);
+  assert_close(tip_distance(prepared, "A", "B"), 3);
+  assert_close(tip_distance(prepared, "A", "C"), 4);
+  assert_close(tip_distance(prepared, "B", "C"), 5);
+  bt_tree_info info;
+  assert(bt_tree_inspect(prepared, 1e-12, &info) == CRPX_OK);
+  assert_close(info.minimum_tip_depth, 1.75);
+  assert_close(info.maximum_tip_depth, 2.75);
+  crpx_tree *again = NULL;
+  assert(bt_tree_prepare_rooted(prepared, root_warning, &warnings, &again) == CRPX_OK && warnings == 1);
+  assert(crpx_tree_root(again) == crpx_tree_root(prepared));
+  crpx_tree_free(again); crpx_tree_free(prepared); crpx_tree_free(input);
+  assert(bt_tree_read("[&U](A:1,B:2,C:3);", root_warning, &warnings, &prepared, NULL) == CRPX_OK);
+  assert(warnings == 2 && crpx_tree_is_rooted(prepared));
+  crpx_tree_free(prepared);
+  assert(bt_tree_read("[&U](A,B,C);", NULL, NULL, &prepared, NULL) != CRPX_OK && !prepared);
+  assert(bt_tree_read("[&R](A,B,C);", NULL, NULL, &prepared, NULL) == CRPX_OK);
+  assert(crpx_tree_is_rooted(prepared) && crpx_tree_node_count(prepared) == 4);
+  crpx_tree_free(prepared);
+}
+
 int main(void)
 {
   test_inspect(); test_midpoint(); test_wide_midpoint(); test_extension(); test_upgma();
+  test_logical_root();
   puts("tree preparation tests passed");
   return 0;
 }

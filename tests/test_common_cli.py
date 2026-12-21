@@ -64,6 +64,11 @@ with tempfile.TemporaryDirectory(prefix="obuina-common-cli-") as directory:
   tiny_data.write_text('taxon\tvalue\nA\t2\nB\t6\n')
   run('signal-squared', '--tree', tiny_tree, '--data', tiny_data, '--prefix', work / 'squared')
   assert float(summary(work / 'squared')['observed_score']) == 10
+  tiny_tree.write_text('[&U](A:1,B:3);')
+  prepared = run('signal-squared', '--tree', tiny_tree, '--data', tiny_data,
+                 '--prefix', work / 'rooted-squared')
+  assert 'minimum root-to-tip variance' in prepared.stderr and '[WARNING]' in prepared.stderr
+  assert float(summary(work / 'rooted-squared')['observed_score']) == 8
   run('signal-squared', *shared, '--trait', 'partial', '--missing', 'estimate', success=False)
   run('signal-squared', *shared, '--simulations', '10', success=False)
 

@@ -548,9 +548,9 @@ static crpx_status inputs_load(cli_inputs *input, const options *opt, bool fit)
     char *text = read_text(opt->tree);
     if (!text) { status = CRPX_ERROR_IO; goto done; }
     size_t offset = 0;
-    status = crpx_tree_from_newick(text, &input->tree, &offset);
+    status = bt_tree_read(text, cli_log, &input->diagnostics, &input->tree, &offset);
     free(text);
-    if (status != CRPX_OK) fprintf(stderr, "Newick error at byte %zu\n", offset);
+    if (status != CRPX_OK) fprintf(stderr, "Tree reading/rooting failed (Newick offset %zu)\n", offset);
   }
   if (status != CRPX_OK) goto done;
   if (opt->midpoint) status = transform_tree(&input->tree, BT_METHOD_MIDPOINT, NULL, &input->diagnostics);

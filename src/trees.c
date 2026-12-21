@@ -1,12 +1,80 @@
 /* SPDX-License-Identifier: MIT */
 #include "obuina.h"
-#include <distance_matrix.h>
-#include <upgma.h>
+#include <curupixa/distance_matrix.h>
+#include <curupixa/upgma.h>
+#include <curupixa/rooting.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Rooting is an input preparation step: changing orientation after arrays have
+ * been supplied would invalidate ancestral states and incoming-edge regimes. */
+crpx_status bt_tree_prepare_rooted(const crpx_tree *tree, bt_log_fn log, void *user_data, crpx_tree **out)
+{
+  if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
+  *out = NULL;
+  crpx_tree *copy = NULL;
+  crpx_status status = crpx_tree_clone(tree, &copy);
+  if (status != CRPX_OK) return status;
+  if (!crpx_tree_is_rooted(copy)) {
+    crpx_root_location location;
+    status = crpx_tree_root_minvar(copy, NULL, &location);
+    if (status == CRPX_OK) {
+      /* At a vertex avoid manufacturing a zero-length edge. For an interior
+       * root retain labelled vertices; an unlabelled binary storage root can
+       * safely be reused without growing the node-indexed arrays. */
+      if (location.fraction == 0 || location.fraction == 1) {
+        crpx_node_id node = location.fraction == 0 ? crpx_tree_parent(copy, location.child) : location.child;
+        status = crpx_tree_reroot(copy, node);
+      } else {
+        crpx_node_id root = crpx_tree_root(copy), child = crpx_tree_first_child(copy, root);
+        size_t degree = 0;
+        for (; child != CRPX_NODE_NONE; child = crpx_tree_next_sibling(copy, child)) ++degree;
+        const char *label = crpx_tree_label(copy, root);
+        crpx_tree_edge_root_policy policy = degree == 2 && (!label || !*label) ?
+          CRPX_TREE_REUSE_BINARY_ROOT : CRPX_TREE_KEEP_OLD_ROOT;
+        crpx_node_id new_root;
+        status = crpx_tree_reroot_edge(copy, location.child, location.fraction, policy, &new_root);
+      }
+    }
+    if (status == CRPX_OK) {
+      const char *message = "Unrooted input rooted by Curupixa minimum root-to-tip variance; "
+        "this numerical criterion does not establish biological ancestry. Build node/edge data on the prepared tree.";
+      if (log) log(BT_LOG_WARNING, message, user_data);
+      else crpx_diagnostic_message(CRPX_DIAGNOSTIC_WARNING, __FILE__, __LINE__, __func__, message);
+    }
+  }
+  if (status == CRPX_OK) { *out = copy; copy = NULL; }
+  crpx_tree_free(copy);
+  return status;
+}
+
+typedef struct { bt_log_fn log; void *user_data; } tree_reader_log;
+static void reader_diagnostic(void *data, crpx_diagnostic_level level, const char *file, int line,
+                              const char *function, const char *message)
+{
+  tree_reader_log *binding = data;
+  (void)file; (void)line; (void)function;
+  binding->log((bt_log_level)level, message, binding->user_data);
+}
+
+crpx_status bt_tree_read(const char *newick, bt_log_fn log, void *user_data,
+                         crpx_tree **out, size_t *error_offset)
+{
+  if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
+  *out = NULL;
+  tree_reader_log binding = { log, user_data };
+  crpx_diagnostic_handler previous = {0};
+  if (log) previous = crpx_diagnostic_set_handler(reader_diagnostic, &binding);
+  crpx_tree *input = NULL;
+  crpx_status status = crpx_tree_from_newick(newick, &input, error_offset);
+  if (status == CRPX_OK) status = bt_tree_prepare_rooted(input, log, user_data, out);
+  crpx_tree_free(input);
+  if (log) crpx_diagnostic_set_handler(previous.callback, previous.user_data);
+  return status;
+}
 
 static int compare_names(const void *a, const void *b)
 {
@@ -80,6 +148,8 @@ static crpx_status inspect(const crpx_tree *tree, double tolerance, bt_tree_info
 
 crpx_status bt_tree_inspect(const crpx_tree *tree, double tolerance, bt_tree_info *out)
 {
+  crpx_status status = crpx_tree_require_rooted(tree);
+  if (status != CRPX_OK) return status;
   return inspect(tree, tolerance, out, NULL);
 }
 
@@ -87,6 +157,8 @@ crpx_status bt_tree_extend_tips(const crpx_tree *tree, crpx_tree **out, double *
 {
   if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
   *out = NULL;
+  crpx_status rooted = crpx_tree_require_rooted(tree);
+  if (rooted != CRPX_OK) return rooted;
   size_t n = crpx_tree_node_count(tree);
   if (!n || n > SIZE_MAX / sizeof(double)) return CRPX_ERROR_INVALID_ARGUMENT;
   double *depth = malloc(n * sizeof(*depth));
@@ -332,7 +404,9 @@ crpx_status bt_tree_midpoint_root(const crpx_tree *tree, crpx_tree **out)
   if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
   *out = NULL;
   bt_tree_info info;
-  crpx_status status = bt_tree_inspect(tree, 1e-10, &info);
+  /* A rooting operation accepts either interpretation; ordinary inspection
+   * requires an already prepared root because its depths are reported as such. */
+  crpx_status status = inspect(tree, 1e-10, &info, NULL);
   if (status != CRPX_OK) return status;
   if (info.tips < 2) return CRPX_ERROR_UNSUPPORTED;
   graph g = { 0 };
@@ -351,7 +425,11 @@ crpx_status bt_tree_midpoint_root(const crpx_tree *tree, crpx_tree **out)
   status = sweep(&g, a, parent, distance, queue, &b);
   if (status != CRPX_OK) goto done;
   double diameter = distance[b], midpoint = diameter / 2;
-  if (diameter == 0) { status = crpx_tree_clone(tree, out); goto done; }
+  if (diameter == 0) {
+    status = crpx_tree_clone(tree, out);
+    if (status == CRPX_OK) status = crpx_tree_set_rooted(*out, true);
+    goto done;
+  }
   crpx_node_id node = b;
   while (parent[node] != CRPX_NODE_NONE && distance[parent[node]] > midpoint) node = parent[node];
   double tolerance = 16 * DBL_EPSILON * diameter;

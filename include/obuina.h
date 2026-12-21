@@ -16,7 +16,9 @@ extern "C" {
  * safe). Inputs are borrowed only during a call. Independent calls are reentrant.
  * Trait arrays are indexed by stable curupixa node ID; internal entries are ignored
  * unless a method explicitly accepts complete ancestral histories or edge data.
- * Callers supply arrays of at least crpx_tree_node_count(tree) elements. */
+ * Callers supply arrays of at least crpx_tree_node_count(tree) elements.
+ * Tree analyses require logical rootedness. Use bt_tree_read or
+ * bt_tree_prepare_rooted before building arrays for unrooted input. */
 const char *bt_version(void);
 const char *bt_status_string(crpx_status status);
 
@@ -429,6 +431,17 @@ typedef enum { BT_LOG_ERROR = 1, BT_LOG_WARNING = 2, BT_LOG_INFO = 3 } bt_log_le
  * message is borrowed until the callback returns. Shared callback data must
  * be thread-safe. The callback must not destroy objects used by the call. */
 typedef void (*bt_log_fn)(bt_log_level level, const char *message, void *user_data);
+/* Prepare before allocating node-indexed data. Rooted inputs are cloned;
+ * unrooted inputs are rooted by Curupixa's minimum root-to-tip variance method
+ * with a warning. Input is unchanged. IDs survive, but a new root may be added
+ * and edge directions change: rebuild histories/regimes on the returned tree.
+ * Missing/negative lengths and unsupported root structures return an error. */
+crpx_status bt_tree_prepare_rooted(const crpx_tree *tree, bt_log_fn log, void *user_data, crpx_tree **out);
+/* Honour Newick rootedness annotations, otherwise assume the supplied root.
+ * Explicitly unrooted input is prepared as above before returning to the caller.
+ * Both parser diagnostics and automatic-rooting warnings use the supplied log. */
+crpx_status bt_tree_read(const char *newick, bt_log_fn log, void *user_data,
+                         crpx_tree **out, size_t *error_offset);
 
 /* Requests borrow all arrays until bt_run returns. Initialise with the sizeof
  * the caller's type, preserving its size field. value_count and state_count

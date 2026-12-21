@@ -31,7 +31,7 @@ crpx_status bt_phylo_logistic(const crpx_tree *tree, const double *response, con
     return CRPX_ERROR_INVALID_ARGUMENT;
   size_t n = crpx_tree_node_count(tree), p = columns + 1, used = 0;
   if (!n || p > SIZE_MAX / n || n * p > SIZE_MAX / sizeof(double)) return CRPX_ERROR_OVERFLOW;
-  crpx_status status = crpx_tree_validate(tree);
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED);
   if (status != CRPX_OK) return status;
   crpx_node_id *tips = malloc(n * sizeof(*tips));
   uint8_t *y = malloc(n);
@@ -113,7 +113,7 @@ static crpx_status likelihood_prepare(const crpx_tree *tree, const double *x, co
                                       const double *roots, trait_likelihood *w)
 {
   if (!tree || !x) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree,
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_NONNEGATIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   w->nodes = crpx_tree_node_count(tree); w->tips = crpx_tree_leaf_count(tree); w->binary = y == NULL;
@@ -288,7 +288,7 @@ static int compare_lengths(const void *first, const void *second)
 crpx_status bt_branch_outlier_cap(const crpx_tree *tree, double *out)
 {
   if (!tree || !out) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree,
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_NONNEGATIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   size_t nodes = crpx_tree_node_count(tree), count = 0;

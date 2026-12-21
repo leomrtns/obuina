@@ -46,7 +46,7 @@ static void workspace_free(shiva_workspace *work)
 
 static crpx_status workspace_prepare(shiva_workspace *work, const crpx_tree *tree, const double *values)
 {
-  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_COMPLETE_LENGTHS |
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED | CRPX_TREE_REQUIRE_COMPLETE_LENGTHS |
                                                  CRPX_TREE_REQUIRE_POSITIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   work->tree = tree;

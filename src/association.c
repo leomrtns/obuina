@@ -38,7 +38,7 @@ crpx_status bt_association_prepare(const crpx_tree *tree, bt_association_workspa
   if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
   *out = NULL;
   if (!tree) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate(tree);
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED);
   if (status != CRPX_OK) return status;
   size_t n = crpx_tree_node_count(tree), tips = crpx_tree_leaf_count(tree);
   if (!n || !tips) return CRPX_ERROR_INVALID_ARGUMENT;
@@ -72,7 +72,7 @@ done:
 crpx_status bt_phylogenetic_weights(const crpx_tree *tree, double cap, double *weights)
 {
   if (!tree || !weights || !(cap > 0)) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree,
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_NONNEGATIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   size_t n = crpx_tree_node_count(tree), tips = crpx_tree_leaf_count(tree);

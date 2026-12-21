@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "obuina.h"
-#include <continuous_traits.h>
-#include <prob_distribution.h>
+#include <curupixa/continuous_traits.h>
+#include <curupixa/prob_distribution.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -27,7 +27,7 @@ static void tree_clear(continuous_tree *index)
 static crpx_status tree_prepare(const crpx_tree *tree, const double *values, continuous_tree *index)
 {
   if (!tree || !values) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree,
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_POSITIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   index->nodes = crpx_tree_node_count(tree);
@@ -213,7 +213,7 @@ crpx_status bt_pic(const crpx_tree *tree, const double *values, bt_pic_result **
   bt_pic_result *result = NULL;
   crpx_status status = tree_prepare(tree, values, &index);
   if (status != CRPX_OK) goto done;
-  status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_BINARY);
+  status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED | CRPX_TREE_REQUIRE_BINARY);
   if (status == CRPX_ERROR_UNSUPPORTED) status = CRPX_ERROR_TOPOLOGY;
   if (status != CRPX_OK) goto done;
   status = observed_prepare(tree, values, &index, true, &view);

@@ -86,7 +86,7 @@ def _load_library():
   signatures = {
     "bt_version": ([], C.c_char_p),
     "crpx_status_string": ([C.c_int], C.c_char_p),
-    "crpx_tree_from_newick": ([C.c_char_p, C.POINTER(C.c_void_p), C.POINTER(_size)], C.c_int),
+    "bt_tree_read": ([C.c_char_p, _LogCallback, C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(_size)], C.c_int),
     "crpx_tree_free": ([C.c_void_p], None),
     "crpx_tree_node_count": ([C.c_void_p], _size),
     "crpx_tree_parent": ([C.c_void_p, _id], _id),
@@ -114,9 +114,15 @@ class Tree:
       raise ValueError("Newick contains a NUL byte")
     self._init_owner(C.c_void_p(), logger)
     offset = _size()
-    status = _library().crpx_tree_from_newick(newick.encode(), C.byref(self._pointer), C.byref(offset))
+    # Root before exposing node IDs or creating scorer/generator snapshots.
+    # With no application logger, preparation warnings remain visible.
+    import warnings
+    callback = self._native_logger if logger is not None else _log_callback(
+      lambda level, message: warnings.warn(message, RuntimeWarning, stacklevel=3))
+    status = _library().bt_tree_read(newick.encode(), callback, None, C.byref(self._pointer), C.byref(offset))
     if status:
-      raise ValueError(f"Newick parse failed at byte {offset.value}")
+      raise ValueError(f"Tree reading/rooting failed: {_library().crpx_status_string(status).decode()} "
+                       f"(Newick offset {offset.value})")
 
   @classmethod
   def _adopt(cls, pointer, logger=None):

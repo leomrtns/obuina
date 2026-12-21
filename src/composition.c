@@ -94,7 +94,7 @@ crpx_status bt_composition_pic(const crpx_tree *tree, const double *coordinates,
   if (!out) return CRPX_ERROR_INVALID_ARGUMENT;
   *out = NULL;
   if (!tree || !coordinates || !dimensions) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree,
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_NONNEGATIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   size_t nodes = crpx_tree_node_count(tree), tips = crpx_tree_leaf_count(tree);

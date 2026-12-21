@@ -13,6 +13,17 @@ sys.path.insert(0, str(Path(sys.argv[2]) / "python"))
 
 from obuina import Tree, analyse, methods
 
+# Reading prepares a root before any node arrays or analysis snapshots exist.
+root_messages = []
+with Tree('[&U](A:1,B:2,C:3);', logger=lambda level, text: root_messages.append((level, text))) as rooted:
+  assert rooted.newick.startswith('[&R]')
+  assert len(rooted.nodes) == 5
+  assert math.isfinite(rooted.analyse('signal-squared', dict(A=1., B=2., C=4.)))
+  assert len(root_messages) == 1 and root_messages[0][0] == logging.WARNING
+  assert 'minimum root-to-tip variance' in root_messages[0][1]
+with Tree('[&R](A:1,B:2,C:3);', logger=lambda *args: root_messages.append(args)) as rooted:
+  assert len(rooted.nodes) == 4 and len(root_messages) == 1
+
 names = "ABCDEFGH"
 values = dict(zip(names, (1., 4., 2., 3., 4., 7., 3., 6.)))
 states = {name: int(name >= "E") for name in names}
@@ -99,6 +110,7 @@ first_use = Barrier(workers)
 
 
 def capture(level, message):
+  if not hasattr(observed, 'messages'): observed.messages = []
   observed.messages.append((level, message))
 
 

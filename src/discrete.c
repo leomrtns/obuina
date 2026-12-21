@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "obuina.h"
-#include <character_data.h>
-#include <likelihood.h>
-#include <reconstruction.h>
-#include <substitution_model.h>
+#include <curupixa/character_data.h>
+#include <curupixa/likelihood.h>
+#include <curupixa/reconstruction.h>
+#include <curupixa/substitution_model.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -42,7 +42,7 @@ static crpx_status prepare(const crpx_tree *tree, const size_t *observations,
   memset(w, 0, sizeof(*w));
   if (!tree || (!observations && !tip_likelihoods) || !k || (lengths && k < 2))
     return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate(tree);
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED);
   if (status != CRPX_OK) return status;
   w->nodes = crpx_tree_node_count(tree); w->states = k;
   size_t n = w->nodes, tips = crpx_tree_leaf_count(tree);

@@ -61,7 +61,7 @@ static bool uses_decay(bt_method method)
 
 static crpx_status gaussian_prepare(gaussian_tree *fit, const double *values)
 {
-  crpx_status status = crpx_tree_validate_policy(fit->tree,
+  crpx_status status = crpx_tree_validate_policy(fit->tree, CRPX_TREE_REQUIRE_ROOTED |
     CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_POSITIVE_LENGTHS);
   if (status != CRPX_OK) return status;
   fit->nodes = crpx_tree_node_count(fit->tree);

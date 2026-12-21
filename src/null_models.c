@@ -55,8 +55,8 @@ crpx_status bt_null_create(const crpx_tree *tree, const double *observed, const 
     return CRPX_ERROR_INVALID_ARGUMENT;
   bool events = o->kind == BT_NULL_BRANCH_EVENTS || o->kind == BT_NULL_PHYC;
   if (events && (!o->event_counts || !o->event_count)) return CRPX_ERROR_INVALID_ARGUMENT;
-  crpx_status status = crpx_tree_validate_policy(tree, o->kind == BT_NULL_PERMUTE ? 0 :
-    CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_NONNEGATIVE_LENGTHS);
+  crpx_status status = crpx_tree_validate_policy(tree, CRPX_TREE_REQUIRE_ROOTED | (o->kind == BT_NULL_PERMUTE ? 0 :
+    CRPX_TREE_REQUIRE_COMPLETE_LENGTHS | CRPX_TREE_REQUIRE_NONNEGATIVE_LENGTHS));
   if (status != CRPX_OK) return status;
   size_t n = crpx_tree_node_count(tree), tips = crpx_tree_leaf_count(tree);
   if (!n || !tips) return CRPX_ERROR_INVALID_ARGUMENT;
