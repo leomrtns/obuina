@@ -42,5 +42,5 @@ The [validation report](validation/README.md) gives the results for Centrarchida
 ## References and licence
 The [methods reference](docs/methods.md) gives the model equations and citations.
 
-Obuina is distributed under the [MIT licence](LICENSE). Bundled installations include Curupixa's licence and third-party notices. Retain them when shipping any build that incorporates Curupixa. [Curupixa licence and notices](https://github.com/leomrtns/curupixa/blob/main/docs/mit-transition.md) · [Published research inputs](validation/evidence/README.md)
+Obuina is distributed under the [MIT licence](LICENSE). Bundled installations include Curupixa's licence and third-party notices. Retain them when shipping any build that incorporates Curupixa. [Curupixa licence and notices](https://github.com/leomrtns/curupixa/tree/main/LICENSES) · [Published research inputs](validation/evidence/README.md)
 <!-- SPDX-License-Identifier: MIT -->

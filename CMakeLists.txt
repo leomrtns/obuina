@@ -39,7 +39,7 @@ if(NOT (TARGET curupixa::core OR TARGET curupixa::runtime OR TARGET curupixa::ph
     if(FETCHCONTENT_SOURCE_DIR_CURUPIXA)
       message(FATAL_ERROR "Choose CURUPIXA_USE_SYSTEM or FETCHCONTENT_SOURCE_DIR_CURUPIXA.")
     endif()
-    find_package(curupixa 0.3.1 CONFIG REQUIRED COMPONENTS phylogenetics runtime)
+    find_package(curupixa 0.4.0 CONFIG REQUIRED COMPONENTS phylogenetics runtime)
   else()
     obuina_fetch_curupixa()
     set(obuina_bundle_curupixa ON)

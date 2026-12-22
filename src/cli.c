@@ -402,7 +402,7 @@ typedef struct {
 static void inputs_free(cli_inputs *input)
 {
   bt_context_free(input->context);
-  crpx_global_finalise(input->diagnostics.runtime);
+  crpx_global_free(input->diagnostics.runtime);
   crpx_tree_free(input->tree);
   table_free(&input->data);
   list_free(&input->predictor_names);
@@ -1088,7 +1088,7 @@ static int run_cli(int argc, char **argv)
   }
   column_list traits = {0};
   if (opt.traits && !list_parse(opt.traits, &traits)) return 2;
-  cli_inputs input = { .diagnostics.runtime = crpx_global_init(1, "info") };
+  cli_inputs input = { .diagnostics.runtime = crpx_global_new(1, "info") };
   crpx_status status = inputs_load(&input, &opt, fit);
   int result = 1;
   if (status == CRPX_OK) {
