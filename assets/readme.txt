@@ -1,5 +1,16 @@
+Official Obuina logo
+
+logo-obuina.svg is the canonical scalable logo used in the main README.
+logo-obuina-dark.svg is its colour variant for dark backgrounds.
+The matching PNGs are raster alternatives; the round and square designs are
+retained as alternative artwork. All supplied logo artwork is CC0:
+https://creativecommons.org/publicdomain/zero/1.0/
+This artwork dedication is separate from the software's MIT licence.
+
+Source illustration (public domain)
+
 logo (CC0) inspired by
-http://www.biodiversitylibrary.org/page/55436534
+https://www.biodiversitylibrary.org/page/55436534
 
 
 Title

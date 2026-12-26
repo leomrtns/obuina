@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-obuina-dark.svg">
+  <img src="assets/logo-obuina.svg" height="170" align="right" alt="Obuina: stylised bamboo stems and leaves">
+</picture>
+
 # Obuina
 The name comes from a Brazilian tree, the [Brazilian rosewood](https://en.wikipedia.org/wiki/Dalbergia_nigra).
 
@@ -43,4 +48,5 @@ The [validation report](validation/README.md) gives the results for Centrarchida
 The [methods reference](docs/methods.md) gives the model equations and citations.
 
 Obuina is distributed under the [MIT licence](LICENSE). Bundled installations include Curupixa's licence and third-party notices. Retain them when shipping any build that incorporates Curupixa. [Curupixa licence and notices](https://github.com/leomrtns/curupixa/tree/main/LICENSES) · [Published research inputs](validation/evidence/README.md)
+The official [Obuina logo](assets/logo-obuina.svg) is **CC0**, with a [dark-theme variant](assets/logo-obuina-dark.svg). Its bamboo design was inspired by a public-domain illustration in Kobayashi Bunshichi’s *Banshō zukan* (Tokyo, 1901), [Biodiversity Heritage Library page 55436534](https://www.biodiversitylibrary.org/page/55436534), doi:[10.5962/bhl.title.145926](https://doi.org/10.5962/bhl.title.145926). [Artwork variants and source record](assets/readme.txt).
 <!-- SPDX-License-Identifier: MIT -->
